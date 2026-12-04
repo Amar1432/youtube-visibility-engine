@@ -1,0 +1,52 @@
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+
+os.environ.setdefault(
+    "DATABASE_URL",
+    os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql+psycopg://amarjeet@localhost:5432/youtube_visibility_engine_test",
+    ),
+)
+os.environ.setdefault("JWT_SECRET", "test-secret-key-with-sufficient-length-32")
+os.environ.setdefault("PUBLIC_BASE_URL", "http://localhost:8000")
+
+from app.db import async_session_factory, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.routes.auth import login_rate_limiter  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def apply_migrations() -> None:
+    """Ensure the test database schema is freshly migrated via Alembic."""
+    backend_dir = Path(__file__).resolve().parent.parent
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "migrations"))
+    command.downgrade(alembic_cfg, "base")
+    command.upgrade(alembic_cfg, "head")
+
+
+@pytest.fixture(autouse=True)
+async def clean_state() -> AsyncIterator[None]:
+    """Reset database tables and rate limiter between tests."""
+    login_rate_limiter.reset()
+    async with async_session_factory() as session:
+        await session.execute(text("TRUNCATE TABLE users RESTART IDENTITY CASCADE"))
+        await session.commit()
+    yield
+    await engine.dispose()
+
+
+@pytest.fixture
+async def client() -> AsyncIterator[AsyncClient]:
+    """Provide an async HTTP client against the FastAPI app."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
