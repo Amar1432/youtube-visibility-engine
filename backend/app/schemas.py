@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -27,3 +29,64 @@ class StatusResponse(BaseModel):
     """Generic status response."""
 
     status: str
+
+
+class SubscriptionResponse(BaseModel):
+    """WebSub subscription status for a channel."""
+
+    status: str
+    lease_expires_at: datetime | None
+    next_renewal_at: datetime | None
+    last_error: str | None
+
+
+class ChannelCreate(BaseModel):
+    """Payload to start monitoring a public YouTube channel."""
+
+    youtube_channel_id: str = Field(min_length=1, max_length=64)
+    display_name: str | None = Field(default=None, max_length=255)
+    category: str = Field(default="", max_length=100)
+    monitoring_started_at: datetime | None = None
+
+
+class ChannelUpdate(BaseModel):
+    """Editable channel label and category."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, max_length=100)
+
+
+class ChannelResponse(BaseModel):
+    """Monitored channel with its WebSub subscription state."""
+
+    id: int
+    youtube_channel_id: str
+    resolved_name: str
+    display_name: str
+    category: str
+    monitoring_started_at: datetime
+    is_active: bool
+    subscription: SubscriptionResponse | None
+
+
+class VideoResponse(BaseModel):
+    """Detected video with metadata and processing status."""
+
+    id: int
+    youtube_video_id: str
+    channel_id: int
+    youtube_channel_id: str
+    channel_name: str
+    video_url: str
+    title: str | None
+    description: str | None
+    channel_title: str | None
+    published_at: datetime | None
+    view_count: int | None
+    detected_at: datetime
+    ready_at: datetime | None
+    processing_state: str
+    status_reason: str | None
+    retry_count: int
+    next_retry_at: datetime | None
+    last_error: str | None

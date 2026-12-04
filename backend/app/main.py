@@ -4,17 +4,23 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from app.db import check_db_connection, engine
+from app.jobs import start_scheduler, stop_scheduler
 from app.routes.auth import router as auth_router
+from app.routes.channels import router as channels_router
+from app.routes.videos import router as videos_router
+from app.routes.webhook import router as webhook_router
 from app.schemas import StatusResponse
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Verify database connectivity on startup and dispose pool on shutdown."""
+    """Verify database connectivity, start scheduler, and dispose resources on shutdown."""
     await check_db_connection()
+    start_scheduler()
     try:
         yield
     finally:
+        stop_scheduler()
         await engine.dispose()
 
 
@@ -26,6 +32,8 @@ app = FastAPI(
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router)
+api_router.include_router(channels_router)
+api_router.include_router(videos_router)
 
 
 @api_router.get("/health", response_model=StatusResponse, tags=["health"])
@@ -36,3 +44,4 @@ async def health() -> StatusResponse:
 
 
 app.include_router(api_router)
+app.include_router(webhook_router)

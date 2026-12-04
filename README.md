@@ -17,7 +17,7 @@ createdb youtube_visibility_engine_test
 cp .env.example .env
 ```
 
-Edit `.env` with your local `DATABASE_URL`, a random `JWT_SECRET` (at least 16 characters), and `ADMIN_PASSWORD`.
+Edit `.env` with your local `DATABASE_URL`, a random `JWT_SECRET` (at least 16 characters), `ADMIN_PASSWORD`, `YOUTUBE_API_KEY` (required for live channel validation and video metadata lookups), and `NEBIUS_API_KEY` / `NEBIUS_MODEL` (default `deepseek-ai/DeepSeek-V4.1-Flash-1017` for draft generation). For live WebSub hub callbacks, `PUBLIC_BASE_URL` must be a publicly reachable HTTPS URL exposing `/webhook`.
 
 ### 2. Install dependencies and run migrations
 

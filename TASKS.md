@@ -2,10 +2,10 @@
 
 ## Current Progress
 
-- Current milestone: M2 — Channel monitoring and durable upload detection.
-- Current task: M2.1 — Migrate channels and subscriptions.
-- Blockers: None for M2. Resolve the audience-inference policy question in M3.1 before using live metadata for that purpose.
-- Next step: Add `channels` and `subscriptions` models, Alembic migration, and `/api/channels` CRUD endpoints.
+- Current milestone: M4 — Review workspace and dashboard.
+- Current task: M4.1 — Add grouped comment reads and edit, approve and reject actions.
+- Blockers: None. (M3.1 resolved: `audience` inference removed from PRD §5 context schema per YouTube developer policies; `deepseek-ai/DeepSeek-V4.1-Flash-1017` verified on Nebius.)
+- Next step: Add `/api/comments` grouped reads and `PATCH /api/comments/{id}` + `POST /api/comments/{id}/{approve,reject}` endpoints.
 
 ## Milestone 1 — Backend foundation and admin access
 
@@ -28,12 +28,12 @@ Goal: Turn eligible uploads into recoverable work without OAuth.
 
 ### Tasks
 
-- [ ] M2.1 — Migrate channels and subscriptions. Add channel CRUD under `/api`, including Data API validation, unique channel IDs, resolved names, editable labels and monitoring start times.
-- [ ] M2.2 — Implement WebSub subscribe, renew and unsubscribe. Match mode and topic to a pending operation on `GET /webhook`, echo the plain-text challenge, and persist status, error and granted lease.
-- [ ] M2.3 — Start one APScheduler instance. Check renewals daily and earlier for short leases. Deactivate removed sources immediately, including while unsubscribe is pending.
-- [ ] M2.4 — Migrate videos and implement `POST /webhook`. Verify hub support for signed deliveries and check the signature before enqueueing work. Bound and safely parse Atom payloads, then persist active-source IDs and receipt times before acknowledgment. Keep provider calls outside the callback. [WebSub delivery verification](https://www.w3.org/TR/websub/#authenticated-content-distribution)
-- [ ] M2.5 — Claim pending rows after startup and on a short interval. Fetch the PRD §4 metadata asynchronously, verify source, visibility and publication time, and persist skip, unavailable and bounded retry outcomes.
-- [ ] M2.6 — Expose the newest-first Videos API. Test concurrent redeliveries, metadata edits, old uploads, removed sources and recovery of pending work.
+- [x] M2.1 — Migrate channels and subscriptions. Add channel CRUD under `/api`, including Data API validation, unique channel IDs, resolved names, editable labels and monitoring start times.
+- [x] M2.2 — Implement WebSub subscribe, renew and unsubscribe. Match mode and topic to a pending operation on `GET /webhook`, echo the plain-text challenge, and persist status, error and granted lease.
+- [x] M2.3 — Start one APScheduler instance. Check renewals daily and earlier for short leases. Deactivate removed sources immediately, including while unsubscribe is pending.
+- [x] M2.4 — Migrate videos and implement `POST /webhook`. Verify hub support for signed deliveries and check the signature before enqueueing work. Bound and safely parse Atom payloads, then persist active-source IDs and receipt times before acknowledgment. Keep provider calls outside the callback. [WebSub delivery verification](https://www.w3.org/TR/websub/#authenticated-content-distribution)
+- [x] M2.5 — Claim pending rows after startup and on a short interval. Fetch the PRD §4 metadata asynchronously, verify source, visibility and publication time, and persist skip, unavailable and bounded retry outcomes.
+- [x] M2.6 — Expose the newest-first Videos API. Test concurrent redeliveries, metadata edits, old uploads, removed sources and recovery of pending work.
 
 ### Completion Criteria
 
@@ -47,10 +47,10 @@ Goal: Produce a ranked set of up to five distinct drafts from eligible metadata.
 
 ### Tasks
 
-- [ ] M3.1 — Check whether inferring likely audience and content style from YouTube API metadata is permitted for this use case. Seek a product decision if the prompt must change. Verify an affordable Nebius catalog model ID with a sample request using synthetic metadata. [YouTube policy guidance](https://developers.google.com/youtube/terms/developer-policies-guide)
-- [ ] M3.2 — Add comment versions, scores and states. Run one generation job at a time. Send only the title, category and trimmed description (2,000 characters maximum) as untrusted input in one initial context, tone and scoring request per video.
-- [ ] M3.3 — Validate the PRD §5 context, tones, four integer scores and rounded mean in Python. Apply the word, content and repetition checks, including normalized openings, questions and similarity above 80% against siblings and recent saved comments.
-- [ ] M3.4 — Batch invalid candidates into at most one replacement request. Recheck source activity before saving drafts, context, readiness time and empty or failed outcomes. Make initial draft storage idempotent across replays and restarts.
+- [x] M3.1 — Check whether inferring likely audience and content style from YouTube API metadata is permitted for this use case. Seek a product decision if the prompt must change. Verify an affordable Nebius catalog model ID with a sample request using synthetic metadata. [YouTube policy guidance](https://developers.google.com/youtube/terms/developer-policies-guide)
+- [x] M3.2 — Add comment versions, scores and states. Run one generation job at a time. Send only the title, category and trimmed description (2,000 characters maximum) as untrusted input in one initial context, tone and scoring request per video.
+- [x] M3.3 — Validate the PRD §5 context, tones, four integer scores and rounded mean in Python. Apply the word, content and repetition checks, including normalized openings, questions and similarity above 80% against siblings and recent saved comments.
+- [x] M3.4 — Batch invalid candidates into at most one replacement request. Recheck source activity before saving drafts, context, readiness time and empty or failed outcomes. Make initial draft storage idempotent across replays and restarts.
 
 ### Completion Criteria
 

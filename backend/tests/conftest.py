@@ -17,6 +17,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("JWT_SECRET", "test-secret-key-with-sufficient-length-32")
 os.environ.setdefault("PUBLIC_BASE_URL", "http://localhost:8000")
+os.environ.setdefault("ENABLE_SCHEDULER", "false")
 
 from app.db import async_session_factory, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -38,7 +39,12 @@ async def clean_state() -> AsyncIterator[None]:
     """Reset database tables and rate limiter between tests."""
     login_rate_limiter.reset()
     async with async_session_factory() as session:
-        await session.execute(text("TRUNCATE TABLE users RESTART IDENTITY CASCADE"))
+        await session.execute(
+            text(
+                "TRUNCATE TABLE comments, videos, subscriptions, channels, users "
+                "RESTART IDENTITY CASCADE"
+            )
+        )
         await session.commit()
     yield
     await engine.dispose()

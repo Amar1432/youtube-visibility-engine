@@ -76,7 +76,7 @@ Use **Nebius Token Factory** through its OpenAI-compatible chat completions endp
 
 Send the title, category and a trimmed description capped at 2,000 characters. Treat metadata as untrusted source material. Ask for context, drafts and scores in **one request per new video**. Exclude transcripts, OAuth credentials and private account data.
 
-Request JSON with a context object containing topic, likely audience, content style and key points. Return one draft per tone when the metadata supports it. A concise question is preferable to an invented observation. If the topic is unclear, return an empty draft list and show “Insufficient context”.
+Request JSON with a context object containing topic, content style and key points. Return one draft per tone when the metadata supports it. A concise question is preferable to an invented observation. If the topic is unclear, return an empty draft list and show “Insufficient context”.
 
 | Tone | Writing direction |
 | --- | --- |
@@ -92,7 +92,6 @@ Example response, shortened to one draft for a video about balcony gardening
 {
   "context": {
     "topic": "Growing herbs on a shaded balcony",
-    "audience": "Apartment gardeners",
     "content_style": "Practical guide",
     "key_points": ["Limited direct sunlight"]
   },
