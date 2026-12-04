@@ -1,14 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin_write
 from app.db import get_db
-from app.models import User, Video
-from app.schemas import VideoResponse
+from app.models import OAuthAccount, User, Video
+from app.schemas import StatusResponse, VideoResponse
+from app.services.oauth import OAuthError, get_valid_access_token
+from app.services.youtube import YouTubeAPIError, rate_video
 
 router = APIRouter(prefix="/videos", tags=["videos"])
 
@@ -52,3 +54,30 @@ async def list_videos(
         )
         for v in videos
     ]
+
+
+@router.post("/{video_id}/like", response_model=StatusResponse)
+async def like_video(
+    video_id: int,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> StatusResponse:
+    """Like a YouTube video using the connected publishing OAuth account."""
+    video = (await db.execute(select(Video).where(Video.id == video_id))).scalar_one_or_none()
+    if video is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+
+    account = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Connect a YouTube publishing account in Settings first",
+        )
+
+    try:
+        access_token = await get_valid_access_token(db, account)
+        await rate_video(access_token, video.youtube_video_id, rating="like")
+    except (OAuthError, YouTubeAPIError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    return StatusResponse(status="liked")

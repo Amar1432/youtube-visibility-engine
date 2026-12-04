@@ -204,8 +204,13 @@ class Comment(Base):
         nullable=False,
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    posting_channel_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     posting_identity: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    in_flight_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     youtube_comment_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -217,3 +222,32 @@ class Comment(Base):
     )
 
     video: Mapped[Video] = relationship(back_populates="comments")
+
+
+class OAuthAccount(Base):
+    """Optional connected Google/YouTube publishing account."""
+
+    __tablename__ = "oauth_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    posting_channel_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    posting_channel_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    encrypted_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    publishing_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

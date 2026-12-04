@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, ThumbsUp } from "lucide-react";
 import { apiFetch, VideoItem } from "@/lib/api";
-import { Badge, Card } from "@/components/ui";
+import { Badge, Button, Card } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 function stateTone(state: string) {
@@ -19,6 +19,21 @@ export default function VideosPage() {
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [likingId, setLikingId] = useState<number | null>(null);
+  const [likedIds, setLikedIds] = useState<Record<number, boolean>>({});
+
+  async function handleLike(videoId: number) {
+    setLikingId(videoId);
+    setError(null);
+    try {
+      await apiFetch(`/api/videos/${videoId}/like`, { method: "POST" });
+      setLikedIds((prev) => ({ ...prev, [videoId]: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to like video");
+    } finally {
+      setLikingId(null);
+    }
+  }
 
   useEffect(() => {
     apiFetch<VideoItem[]>("/api/videos")
@@ -75,15 +90,25 @@ export default function VideosPage() {
                     </p>
                   )}
                 </div>
-                <a
-                  href={v.video_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium underline underline-offset-4"
-                >
-                  Watch on YouTube
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={likingId === v.id}
+                    onClick={() => handleLike(v.id)}
+                  >
+                    <ThumbsUp className="h-3.5 w-3.5" />
+                    {likedIds[v.id] ? "Liked" : likingId === v.id ? "Liking..." : "Like"}
+                  </Button>
+                  <a
+                    href={v.video_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4"
+                  >
+                    Watch on YouTube
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
             </Card>
           ))}

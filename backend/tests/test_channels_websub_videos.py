@@ -17,6 +17,7 @@ from app.services.youtube import (
     YouTubeChannelNotFoundError,
     YouTubeTransientError,
     YouTubeVideoMetadata,
+    parse_channel_identifier,
 )
 from app.setup_admin import ensure_admin_user
 
@@ -48,6 +49,16 @@ def _sign_body(body: bytes, secret: str, algo: str = "sha256") -> str:
     fn = hashlib.sha256 if algo == "sha256" else hashlib.sha1
     digest = hmac.new(secret.encode("utf-8"), body, fn).hexdigest()
     return f"{algo}={digest}"
+
+
+def test_parse_channel_identifier() -> None:
+    assert parse_channel_identifier("UC_123456789012") == ("id", "UC_123456789012")
+    assert parse_channel_identifier("@mkbhd") == ("forHandle", "mkbhd")
+    assert parse_channel_identifier("https://www.youtube.com/@mkbhd") == ("forHandle", "mkbhd")
+    assert parse_channel_identifier("https://www.youtube.com/channel/UC_123456789012") == (
+        "id",
+        "UC_123456789012",
+    )
 
 
 async def test_channel_crud_websub_lifecycle_and_removal(

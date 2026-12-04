@@ -21,6 +21,15 @@ export interface Analytics {
   comments_posted: number;
 }
 
+export interface PublishingSettings {
+  connected: boolean;
+  posting_channel_id: string | null;
+  posting_channel_name: string | null;
+  publishing_enabled: boolean;
+  daily_publish_limit: number;
+  daily_used_count: number;
+}
+
 export interface Subscription {
   status: string;
   lease_expires_at: string | null;
@@ -101,6 +110,41 @@ export interface CommentGroup {
     key_points?: string[];
   } | null;
   comments: CommentItem[];
+}
+
+export interface CommentReportSummary {
+  total: number;
+  pending_review: number;
+  approved: number;
+  scheduled: number;
+  posted: number;
+  rejected: number;
+  failed: number;
+  uncertain: number;
+}
+
+export interface CommentReportItem {
+  id: number;
+  video_id: number;
+  youtube_video_id: string;
+  video_title: string | null;
+  video_url: string;
+  channel_id: number;
+  channel_name: string;
+  tone: string;
+  text: string;
+  rank_score: number;
+  state: string;
+  created_at: string;
+  approved_at: string | null;
+  posted_at: string | null;
+  youtube_comment_id: string | null;
+  last_error: string | null;
+}
+
+export interface CommentReportResponse {
+  summary: CommentReportSummary;
+  items: CommentReportItem[];
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";

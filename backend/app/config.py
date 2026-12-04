@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     nebius_model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     recent_comments_comparison_limit: int = 50
 
+    token_encryption_key: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    daily_publish_limit: int = 20
+    publish_default_delay_seconds: int = 60
+
     websub_hub_url: str = "https://pubsubhubbub.appspot.com/subscribe"
     websub_lease_seconds: int = 432000
     websub_webhook_max_bytes: int = 262144
@@ -49,7 +55,14 @@ class Settings(BaseSettings):
     video_max_retries: int = 5
     video_retry_base_seconds: int = 30
     renewal_check_interval_seconds: int = 86400
+    cleanup_interval_seconds: int = 86400
+    retry_detail_retention_days: int = 7
+    youtube_data_retention_days: int = 30
     enable_scheduler: bool = True
+
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_webhook_secret: str = ""
 
     @field_validator("jwt_secret")
     @classmethod

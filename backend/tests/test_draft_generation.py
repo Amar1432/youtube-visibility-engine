@@ -14,6 +14,7 @@ from app.services.comment_checks import (
 )
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.nebius import NebiusOutputError, build_untrusted_metadata_payload
+from app.services.telegram import send_drafts_alert
 
 
 def test_prd_score_example_yields_86() -> None:
@@ -414,3 +415,193 @@ async def test_insufficient_context_malformed_and_empty_outcomes(
         await session.commit()
         await generate_drafts_for_video(session, v_empty)
         assert mock_repl.await_count == 1
+
+
+async def test_telegram_alert_and_webhook_approve_reject(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.telegram import TelegramDraftItem
+
+    sent = await send_drafts_alert(
+        channel_name="Test Channel",
+        video_title="Test Video",
+        youtube_video_id="vid_tg_1",
+        drafts=[
+            TelegramDraftItem(
+                comment_id=1,
+                tone="curious",
+                rank_score=86,
+                text=(
+                    "Which herbs would you start with if the balcony only gets an hour "
+                    "of direct sunlight in the morning?"
+                ),
+            )
+        ],
+    )
+    assert sent is False
+
+    # Seed a ready video + comment for Telegram webhook approve/reject tests
+    _, video_id = await _seed_eligible_video("vid_tg_cb")
+    async with async_session_factory() as session:
+        c = Comment(
+            video_id=video_id,
+            tone="curious",
+            text=(
+                "Which herbs would you start with if the balcony only gets an hour "
+                "of direct sunlight in the morning?"
+            ),
+            relevance_score=94,
+            originality_score=74,
+            engagement_score=84,
+            naturalness_score=92,
+            rank_score=86,
+            state="pending_review",
+        )
+        session.add(c)
+        await session.commit()
+        comment_id = c.id
+
+    from app.config import Settings
+
+    s = Settings()  # type: ignore[call-arg]
+    s.telegram_webhook_secret = "tg-secret-123"
+    s.telegram_chat_id = "999999"
+    monkeypatch.setattr("app.routes.telegram.get_settings", lambda: s)
+    monkeypatch.setattr("app.routes.telegram.answer_callback_query", AsyncMock())
+
+    # Wrong secret rejected
+    bad_secret = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
+        json={"callback_query": {"id": "cb1", "data": f"approve:{comment_id}"}},
+    )
+    assert bad_secret.status_code == 403
+
+    # Wrong chat rejected
+    bad_chat = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+        json={
+            "callback_query": {
+                "id": "cb1",
+                "from": {"id": 111111},
+                "message": {"chat": {"id": 111111}},
+                "data": f"approve:{comment_id}",
+            }
+        },
+    )
+    assert bad_chat.status_code == 403
+
+    # Valid approve without OAuth -> stays approved
+    ok_approve = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+        json={
+            "callback_query": {
+                "id": "cb2",
+                "from": {"id": 999999},
+                "message": {"chat": {"id": 999999}},
+                "data": f"approve:{comment_id}",
+            }
+        },
+    )
+    assert ok_approve.status_code == 200
+    async with async_session_factory() as session:
+        c_db = (await session.execute(select(Comment).where(Comment.id == comment_id))).scalar_one()
+        assert c_db.state == "approved"
+        assert c_db.approved_at is not None
+
+        # Now connect OAuth with publishing enabled and approve a second comment -> scheduled in 30s
+        from app.models import OAuthAccount
+        from app.services.oauth import encrypt_token
+
+        session.add(
+            OAuthAccount(
+                posting_channel_id="UC_TG_POST",
+                posting_channel_name="TG Poster",
+                encrypted_access_token=encrypt_token("acc"),
+                publishing_enabled=True,
+            )
+        )
+        c2 = Comment(
+            video_id=video_id,
+            tone="funny",
+            text=(
+                "My apartment balcony gets so little sun that even the basil started "
+                "asking for a vitamin D supplement every morning."
+            ),
+            relevance_score=80,
+            originality_score=82,
+            engagement_score=78,
+            naturalness_score=84,
+            rank_score=81,
+            state="pending_review",
+        )
+        session.add(c2)
+        await session.commit()
+        c2_id = c2.id
+
+    ok_pub = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+        json={
+            "callback_query": {
+                "id": "cb3",
+                "from": {"id": 999999},
+                "message": {"chat": {"id": 999999}},
+                "data": f"approve:{c2_id}",
+            }
+        },
+    )
+    assert ok_pub.status_code == 200
+    async with async_session_factory() as session:
+        c2_db = (await session.execute(select(Comment).where(Comment.id == c2_id))).scalar_one()
+        assert c2_db.state == "scheduled"
+        assert c2_db.due_at is not None
+        delta = (c2_db.due_at - datetime.now(UTC)).total_seconds()
+        assert 20 <= delta <= 35
+
+    # Test /like command (replying to an alert) and /comment command with custom text
+    rate_mock = AsyncMock()
+    reply_mock = AsyncMock()
+    monkeypatch.setattr("app.routes.telegram.rate_video", rate_mock)
+    monkeypatch.setattr("app.routes.telegram.send_telegram_reply", reply_mock)
+
+    like_cmd = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+        json={
+            "message": {
+                "chat": {"id": 999999},
+                "from": {"id": 999999},
+                "text": "/like",
+                "reply_to_message": {"text": "Watch: https://www.youtube.com/watch?v=vid_tg_cb"},
+            }
+        },
+    )
+    assert like_cmd.status_code == 200
+    assert rate_mock.await_count == 1
+
+    # Seed another video for custom comment command
+    _, v_custom_id = await _seed_eligible_video("dQw4w9WgXcQ")
+    comment_cmd = await client.post(
+        "/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+        json={
+            "message": {
+                "chat": {"id": 999999},
+                "from": {"id": 999999},
+                "text": "/comment dQw4w9WgXcQ Really helpful breakdown!",
+            }
+        },
+    )
+    assert comment_cmd.status_code == 200
+    async with async_session_factory() as session:
+        custom_c = (
+            await session.execute(
+                select(Comment).where(Comment.video_id == v_custom_id, Comment.tone == "custom")
+            )
+        ).scalar_one()
+        assert custom_c.text == "Really helpful breakdown!"
+        assert custom_c.state == "scheduled"

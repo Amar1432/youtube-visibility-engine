@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, require_admin_write
 from app.db import get_db
-from app.models import Channel, Subscription, User, Video
+from app.models import Channel, Comment, Subscription, User, Video
 from app.schemas import (
     ChannelCreate,
     ChannelResponse,
@@ -78,29 +78,16 @@ async def create_channel(
     _: Annotated[User, Depends(require_admin_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ChannelResponse:
-    """Validate a public YouTube channel, save it, and initiate WebSub subscription."""
-    youtube_channel_id = payload.youtube_channel_id.strip()
-    if not youtube_channel_id:
+    """Validate a public YouTube channel (ID, @handle, or URL) and initiate WebSub."""
+    raw_identifier = payload.youtube_channel_id.strip()
+    if not raw_identifier:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="youtube_channel_id is required",
         )
 
-    existing = (
-        await db.execute(
-            select(Channel)
-            .options(selectinload(Channel.subscription))
-            .where(Channel.youtube_channel_id == youtube_channel_id)
-        )
-    ).scalar_one_or_none()
-    if existing is not None and existing.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Channel is already monitored",
-        )
-
     try:
-        info = await fetch_channel_info(youtube_channel_id)
+        info = await fetch_channel_info(raw_identifier)
     except YouTubeChannelNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except YouTubeTransientError as exc:
@@ -109,6 +96,19 @@ async def create_channel(
         ) from exc
     except YouTubeAPIError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    existing = (
+        await db.execute(
+            select(Channel)
+            .options(selectinload(Channel.subscription))
+            .where(Channel.youtube_channel_id == info.youtube_channel_id)
+        )
+    ).scalar_one_or_none()
+    if existing is not None and existing.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel is already monitored",
+        )
 
     now = datetime.now(UTC)
     monitoring_start = payload.monitoring_started_at or now
@@ -234,6 +234,23 @@ async def delete_channel(
             status_reason="Source channel removed",
             next_retry_at=None,
             claimed_at=None,
+        )
+    )
+
+    video_ids_subq = select(Video.id).where(Video.channel_id == channel.id)
+    await db.execute(
+        update(Comment)
+        .where(
+            Comment.video_id.in_(video_ids_subq),
+            Comment.state == "scheduled",
+        )
+        .values(
+            state="approved",
+            due_at=None,
+            confirmed_text=None,
+            posting_channel_id=None,
+            posting_identity=None,
+            last_error="Source channel removed",
         )
     )
 

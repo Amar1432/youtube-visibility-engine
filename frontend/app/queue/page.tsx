@@ -1,20 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
-import { apiFetch, CommentGroup, CommentItem } from "@/lib/api";
-import { Badge, Button, Card } from "@/components/ui";
+import { ExternalLink, ThumbsUp } from "lucide-react";
+import {
+  apiFetch,
+  CommentGroup,
+  CommentItem,
+  PublishingSettings,
+} from "@/lib/api";
+import { Badge, Button, Card, Input } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 function commentTone(state: string) {
   if (state === "approved" || state === "posted") return "success" as const;
   if (state === "scheduled" || state === "publishing") return "warning" as const;
-  if (state === "failed") return "danger" as const;
+  if (state === "failed" || state === "uncertain") return "danger" as const;
   return "neutral" as const;
 }
 
 export default function QueuePage() {
   const [groups, setGroups] = useState<CommentGroup[]>([]);
+  const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -22,11 +30,57 @@ export default function QueuePage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
 
+  const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [delaySeconds, setDelaySeconds] = useState(60);
+
+  const [recoveryCommentId, setRecoveryCommentId] = useState<number | null>(
+    null,
+  );
+  const [recoveryYtId, setRecoveryYtId] = useState("");
+  const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
+  const [likingVideoId, setLikingVideoId] = useState<number | null>(null);
+  const [likedVideoIds, setLikedVideoIds] = useState<Record<number, boolean>>({});
+
+  async function handleLikeVideo(videoId: number) {
+    setLikingVideoId(videoId);
+    setError(null);
+    try {
+      await apiFetch(`/api/videos/${videoId}/like`, { method: "POST" });
+      setLikedVideoIds((prev) => ({ ...prev, [videoId]: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to like video");
+    } finally {
+      setLikingVideoId(null);
+    }
+  }
+
+  async function handleAddCustomComment(videoId: number) {
+    const text = (customTexts[videoId] ?? "").trim();
+    if (!text) return;
+    setError(null);
+    try {
+      await apiFetch<CommentItem>("/api/comments/custom", {
+        method: "POST",
+        body: JSON.stringify({ video_id: videoId, text }),
+      });
+      setCustomTexts((prev) => ({ ...prev, [videoId]: "" }));
+      await loadQueue();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to add custom comment",
+      );
+    }
+  }
+
   async function loadQueue() {
     setLoading(true);
     try {
-      const data = await apiFetch<CommentGroup[]>("/api/comments");
+      const [data, settings] = await Promise.all([
+        apiFetch<CommentGroup[]>("/api/comments"),
+        apiFetch<PublishingSettings>("/api/settings"),
+      ]);
       setGroups(data);
+      setPubSettings(settings);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load queue");
@@ -41,7 +95,7 @@ export default function QueuePage() {
 
   async function handleAction(
     commentId: number,
-    action: "approve" | "reject" | "regenerate",
+    action: "approve" | "reject" | "regenerate" | "cancel",
   ) {
     setBusyId(commentId);
     setError(null);
@@ -52,6 +106,48 @@ export default function QueuePage() {
       await loadQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to ${action}`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleConfirmPublish(commentId: number) {
+    setBusyId(commentId);
+    setError(null);
+    try {
+      await apiFetch<CommentItem>(`/api/comments/${commentId}/publish`, {
+        method: "POST",
+        body: JSON.stringify({ delay_seconds: delaySeconds }),
+      });
+      setConfirmingId(null);
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to schedule publish");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRecover(
+    commentId: number,
+    outcome: "verified_posted" | "confirmed_not_sent" | "inconclusive",
+  ) {
+    setBusyId(commentId);
+    setError(null);
+    try {
+      await apiFetch<CommentItem>(`/api/comments/${commentId}/recover`, {
+        method: "POST",
+        body: JSON.stringify({
+          outcome,
+          youtube_comment_id:
+            outcome === "verified_posted" ? recoveryYtId : undefined,
+        }),
+      });
+      setRecoveryCommentId(null);
+      setRecoveryYtId("");
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to recover send");
     } finally {
       setBusyId(null);
     }
@@ -74,6 +170,10 @@ export default function QueuePage() {
     }
   }
 
+  const canPublish = Boolean(
+    pubSettings?.connected && pubSettings?.publishing_enabled,
+  );
+
   return (
     <div className="space-y-6">
       <div>
@@ -82,7 +182,8 @@ export default function QueuePage() {
         </h1>
         <p className="text-sm text-muted">
           Review ranked comment alternatives grouped by video. Approval saves a
-          decision; zero YouTube writes occur without explicit publishing.
+          decision; only an explicit Publish confirmation authorizes a YouTube
+          write.
         </p>
       </div>
 
@@ -123,25 +224,48 @@ export default function QueuePage() {
                     </p>
                   )}
                 </div>
-                <a
-                  href={group.video_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium underline underline-offset-4"
-                >
-                  Open video
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={likingVideoId === group.video_id || !pubSettings?.connected}
+                    onClick={() => handleLikeVideo(group.video_id)}
+                  >
+                    <ThumbsUp className="h-3.5 w-3.5" />
+                    {likedVideoIds[group.video_id]
+                      ? "Liked"
+                      : likingVideoId === group.video_id
+                        ? "Liking..."
+                        : "Like"}
+                  </Button>
+                  <a
+                    href={group.video_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4"
+                  >
+                    Open video
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
 
               <div className="space-y-3">
                 {group.comments.map((c) => {
                   const isEditing = editingId === c.id;
+                  const isConfirming = confirmingId === c.id;
+                  const isRecovering = recoveryCommentId === c.id;
                   const isBusy = busyId === c.id;
+                  const isLocked = [
+                    "scheduled",
+                    "publishing",
+                    "uncertain",
+                    "posted",
+                  ].includes(c.state);
+
                   return (
                     <div
                       key={c.id}
-                      className="rounded-lg border border-border bg-surface-muted/40 p-4"
+                      className="rounded-lg border border-border bg-surface-muted/40 p-4 space-y-3"
                     >
                       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
                         <div className="flex-1 space-y-2">
@@ -182,46 +306,216 @@ export default function QueuePage() {
                           ) : (
                             <p className="text-sm leading-relaxed">{c.text}</p>
                           )}
+
+                          {c.state === "scheduled" && (
+                            <p className="text-xs text-amber-700 dark:text-amber-300">
+                              Scheduled for {formatKolkataDateTime(c.due_at)} as{" "}
+                              {c.posting_identity}
+                            </p>
+                          )}
+
+                          {c.state === "posted" && (
+                            <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                              Posted {formatKolkataDateTime(c.posted_at)} · ID:{" "}
+                              <span className="font-mono">
+                                {c.youtube_comment_id}
+                              </span>
+                            </p>
+                          )}
+
+                          {c.last_error && (
+                            <p className="text-xs text-red-600 dark:text-red-400">
+                              {c.last_error}
+                            </p>
+                          )}
                         </div>
 
                         {!isEditing && (
                           <div className="flex flex-wrap gap-2 md:shrink-0">
-                            <Button
-                              disabled={isBusy || c.state === "approved"}
-                              onClick={() => handleAction(c.id, "approve")}
-                            >
-                              {c.state === "approved" ? "Approved" : "Approve"}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              disabled={isBusy}
-                              onClick={() => {
-                                setEditingId(c.id);
-                                setEditText(c.text);
-                              }}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              variant="outline"
-                              disabled={isBusy}
-                              onClick={() => handleAction(c.id, "regenerate")}
-                            >
-                              Regenerate
-                            </Button>
-                            <Button
-                              variant="danger"
-                              disabled={isBusy}
-                              onClick={() => handleAction(c.id, "reject")}
-                            >
-                              Reject
-                            </Button>
+                            {c.state === "pending_review" && (
+                              <Button
+                                disabled={isBusy}
+                                onClick={() => handleAction(c.id, "approve")}
+                              >
+                                Approve
+                              </Button>
+                            )}
+                            {c.state === "approved" && (
+                              <Button
+                                disabled={isBusy || !canPublish}
+                                title={
+                                  canPublish
+                                    ? "Schedule publish"
+                                    : "Connect & enable YouTube publishing in Settings first"
+                                }
+                                onClick={() => setConfirmingId(c.id)}
+                              >
+                                Publish
+                              </Button>
+                            )}
+                            {c.state === "scheduled" && (
+                              <Button
+                                variant="outline"
+                                disabled={isBusy}
+                                onClick={() => handleAction(c.id, "cancel")}
+                              >
+                                Cancel scheduled
+                              </Button>
+                            )}
+                            {c.state === "uncertain" && (
+                              <Button
+                                variant="outline"
+                                disabled={isBusy}
+                                onClick={() => setRecoveryCommentId(c.id)}
+                              >
+                                Resolve uncertain
+                              </Button>
+                            )}
+                            {!isLocked && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setEditingId(c.id);
+                                    setEditText(c.text);
+                                  }}
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleAction(c.id, "regenerate")
+                                  }
+                                >
+                                  Regenerate
+                                </Button>
+                                <Button
+                                  variant="danger"
+                                  disabled={isBusy}
+                                  onClick={() => handleAction(c.id, "reject")}
+                                >
+                                  Reject
+                                </Button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
+
+                      {isConfirming && (
+                        <div className="rounded-lg border border-border bg-surface p-4 space-y-3">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                            Confirm YouTube Publish
+                          </p>
+                          <p className="text-sm">
+                            <strong>Video:</strong>{" "}
+                            {group.title || group.youtube_video_id}
+                          </p>
+                          <p className="text-sm">
+                            <strong>Posting as:</strong>{" "}
+                            {pubSettings?.posting_channel_name}
+                          </p>
+                          <p className="text-sm">
+                            <strong>Exact text:</strong> {c.text}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="text-xs text-muted">
+                              Delay (30–300s):
+                            </label>
+                            <Input
+                              type="number"
+                              min={30}
+                              max={300}
+                              value={delaySeconds}
+                              onChange={(e) =>
+                                setDelaySeconds(Number(e.target.value))
+                              }
+                              className="w-28"
+                            />
+                            <Button
+                              disabled={isBusy}
+                              onClick={() => handleConfirmPublish(c.id)}
+                            >
+                              Confirm & Schedule
+                            </Button>
+                            <Button
+                              variant="outline"
+                              onClick={() => setConfirmingId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {isRecovering && (
+                        <div className="rounded-lg border border-red-500/40 bg-surface p-4 space-y-3">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
+                            Manual Recovery for Uncertain Send
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              placeholder="YouTube Comment ID (if verified on YouTube)"
+                              value={recoveryYtId}
+                              onChange={(e) => setRecoveryYtId(e.target.value)}
+                              className="max-w-xs"
+                            />
+                            <Button
+                              disabled={isBusy || !recoveryYtId.trim()}
+                              onClick={() =>
+                                handleRecover(c.id, "verified_posted")
+                              }
+                            >
+                              Record Verified Post
+                            </Button>
+                            <Button
+                              variant="outline"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleRecover(c.id, "confirmed_not_sent")
+                              }
+                            >
+                              Confirmed Not Sent
+                            </Button>
+                            <Button
+                              variant="outline"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleRecover(c.id, "inconclusive")
+                              }
+                            >
+                              Keep Blocked (Inconclusive)
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row">
+                <Input
+                  placeholder="Write a custom comment for this video..."
+                  value={customTexts[group.video_id] ?? ""}
+                  onChange={(e) =>
+                    setCustomTexts((prev) => ({
+                      ...prev,
+                      [group.video_id]: e.target.value,
+                    }))
+                  }
+                />
+                <Button
+                  variant="outline"
+                  className="shrink-0"
+                  disabled={!(customTexts[group.video_id] ?? "").trim()}
+                  onClick={() => handleAddCustomComment(group.video_id)}
+                >
+                  Add custom comment
+                </Button>
               </div>
             </Card>
           ))}

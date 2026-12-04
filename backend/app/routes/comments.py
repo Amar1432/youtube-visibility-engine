@@ -1,23 +1,43 @@
-from datetime import UTC, datetime
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, require_admin_write
 from app.config import get_settings
 from app.db import get_db
-from app.models import Comment, User, Video
-from app.schemas import CommentEditRequest, CommentGroupResponse, CommentResponse
+from app.models import Comment, OAuthAccount, User, Video
+from app.routes.analytics import get_kolkata_period_bounds
+from app.schemas import (
+    CommentEditRequest,
+    CommentGroupResponse,
+    CommentReportItem,
+    CommentReportResponse,
+    CommentReportSummary,
+    CommentResponse,
+    CustomCommentCreate,
+    PublishCommentRequest,
+    RecoverCommentRequest,
+)
 from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
+from app.services.publishing import count_daily_capacity_used
 
 router = APIRouter(prefix="/comments", tags=["comments"])
 
-_ACTIVE_QUEUE_STATES = ("pending_review", "approved", "scheduled", "publishing", "posted", "failed")
-_LOCKED_STATES = ("posted", "publishing", "scheduled", "superseded")
+_ACTIVE_QUEUE_STATES = (
+    "pending_review",
+    "approved",
+    "scheduled",
+    "publishing",
+    "uncertain",
+    "posted",
+    "failed",
+)
+_LOCKED_STATES = ("posted", "publishing", "uncertain", "scheduled", "superseded")
 
 
 def _to_comment_response(c: Comment) -> CommentResponse:
@@ -113,6 +133,83 @@ async def list_comment_groups(
     return groups
 
 
+@router.get("/report", response_model=CommentReportResponse)
+async def comment_report(
+    _: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    channel_id: Annotated[int | None, Query(ge=1)] = None,
+    state: Annotated[str | None, Query(max_length=32)] = None,
+    period: Annotated[Literal["all", "day", "week", "month"], Query()] = "all",
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CommentReportResponse:
+    """Return comment history and summary counts filtered by channel, state, and Kolkata period."""
+    base_filters = []
+    if channel_id is not None:
+        base_filters.append(Video.channel_id == channel_id)
+    if period != "all":
+        start_utc, end_utc = get_kolkata_period_bounds(period)
+        base_filters.append(Comment.created_at >= start_utc)
+        base_filters.append(Comment.created_at < end_utc)
+
+    counts_stmt = (
+        select(Comment.state, func.count())
+        .join(Video, Comment.video_id == Video.id)
+        .where(*base_filters)
+        .group_by(Comment.state)
+    )
+    state_counts = {row[0]: row[1] for row in (await db.execute(counts_stmt)).all()}
+
+    item_filters = list(base_filters)
+    if state:
+        item_filters.append(Comment.state == state)
+
+    items_stmt = (
+        select(Comment)
+        .join(Video, Comment.video_id == Video.id)
+        .options(selectinload(Comment.video).selectinload(Video.channel))
+        .where(*item_filters)
+        .order_by(Comment.created_at.desc(), Comment.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await db.execute(items_stmt)).scalars().all()
+
+    summary = CommentReportSummary(
+        total=sum(state_counts.values()),
+        pending_review=state_counts.get("pending_review", 0),
+        approved=state_counts.get("approved", 0),
+        scheduled=state_counts.get("scheduled", 0),
+        posted=state_counts.get("posted", 0),
+        rejected=state_counts.get("rejected", 0),
+        failed=state_counts.get("failed", 0),
+        uncertain=state_counts.get("uncertain", 0),
+    )
+
+    items = [
+        CommentReportItem(
+            id=c.id,
+            video_id=c.video_id,
+            youtube_video_id=c.video.youtube_video_id,
+            video_title=c.video.title,
+            video_url=f"https://www.youtube.com/watch?v={c.video.youtube_video_id}",
+            channel_id=c.video.channel_id,
+            channel_name=c.video.channel.display_name,
+            tone=c.tone,
+            text=c.text,
+            rank_score=c.rank_score,
+            state=c.state,
+            created_at=c.created_at,
+            approved_at=c.approved_at,
+            posted_at=c.posted_at,
+            youtube_comment_id=c.youtube_comment_id,
+            last_error=c.last_error,
+        )
+        for c in rows
+    ]
+    return CommentReportResponse(summary=summary, items=items)
+
+
 @router.patch("/{comment_id}", response_model=CommentResponse)
 async def edit_comment(
     comment_id: int,
@@ -170,12 +267,7 @@ async def edit_comment(
     return _to_comment_response(revised)
 
 
-@router.post("/{comment_id}/approve", response_model=CommentResponse)
-async def approve_comment(
-    comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
+async def perform_approve_comment(db: AsyncSession, comment_id: int) -> Comment:
     """Approve one comment version for its video, clearing any other unposted approval."""
     comment = (
         await db.execute(
@@ -185,11 +277,10 @@ async def approve_comment(
     if comment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
 
-    # Lock parent video row to serialize concurrent approval decisions.
     await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
 
     if comment.state == "approved":
-        return _to_comment_response(comment)
+        return comment
     if comment.state != "pending_review":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -225,15 +316,10 @@ async def approve_comment(
     comment.approved_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(comment)
-    return _to_comment_response(comment)
+    return comment
 
 
-@router.post("/{comment_id}/reject", response_model=CommentResponse)
-async def reject_comment(
-    comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
+async def perform_reject_comment(db: AsyncSession, comment_id: int) -> Comment:
     """Reject a draft alternative; skip the video if no active alternatives remain."""
     comment = (
         await db.execute(
@@ -265,7 +351,27 @@ async def reject_comment(
 
     await db.commit()
     await db.refresh(comment)
-    return _to_comment_response(comment)
+    return comment
+
+
+@router.post("/{comment_id}/approve", response_model=CommentResponse)
+async def approve_comment(
+    comment_id: int,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Approve one comment version for its video, clearing any other unposted approval."""
+    return _to_comment_response(await perform_approve_comment(db, comment_id))
+
+
+@router.post("/{comment_id}/reject", response_model=CommentResponse)
+async def reject_comment(
+    comment_id: int,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Reject a draft alternative; skip the video if no active alternatives remain."""
+    return _to_comment_response(await perform_reject_comment(db, comment_id))
 
 
 @router.post("/{comment_id}/regenerate", response_model=CommentResponse)
@@ -361,3 +467,228 @@ async def regenerate_comment(
     await db.commit()
     await db.refresh(new_comment)
     return _to_comment_response(new_comment)
+
+
+async def perform_publish_comment(
+    db: AsyncSession,
+    comment_id: int,
+    delay_seconds: int = 60,
+) -> Comment:
+    """Confirm and schedule one approved comment version with a 30-300s delay."""
+    comment = (
+        await db.execute(
+            select(Comment)
+            .options(selectinload(Comment.video).selectinload(Video.channel))
+            .where(Comment.id == comment_id)
+        )
+    ).scalar_one_or_none()
+    if comment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+
+    # Lock video and OAuth account rows to serialize capacity & double-click races.
+    video = (
+        await db.execute(
+            select(Video)
+            .options(selectinload(Video.channel))
+            .where(Video.id == comment.video_id)
+            .with_for_update()
+        )
+    ).scalar_one()
+    account = (
+        await db.execute(select(OAuthAccount).limit(1).with_for_update())
+    ).scalar_one_or_none()
+
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Connect a YouTube publishing account in Settings first",
+        )
+    if not account.publishing_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enable YouTube publishing in Settings first",
+        )
+    if not video.channel.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Source channel has been removed",
+        )
+    if comment.state != "approved" or comment.approved_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only an approved draft can be published (current state: '{comment.state}')",
+        )
+
+    existing_active_post = (
+        await db.execute(
+            select(Comment.id).where(
+                Comment.video_id == video.id,
+                Comment.state.in_(("scheduled", "publishing", "uncertain")),
+            )
+        )
+    ).first()
+    if existing_active_post is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Another comment is already scheduled, in-flight, or uncertain for this video",
+        )
+
+    settings = get_settings()
+    due_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
+    used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
+    if used >= settings.daily_publish_limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily publishing limit reached; draft remains approved",
+        )
+
+    comment.state = "scheduled"
+    comment.confirmed_text = comment.text
+    comment.posting_channel_id = account.posting_channel_id
+    comment.posting_identity = account.posting_channel_name
+    comment.due_at = due_at
+    comment.last_error = None
+    await db.commit()
+    await db.refresh(comment)
+    return comment
+
+
+@router.post("/{comment_id}/publish", response_model=CommentResponse)
+async def publish_comment(
+    comment_id: int,
+    payload: PublishCommentRequest,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Confirm and schedule one approved comment version with a 30-300s delay."""
+    return _to_comment_response(
+        await perform_publish_comment(db, comment_id, delay_seconds=payload.delay_seconds)
+    )
+
+
+@router.post("/{comment_id}/cancel", response_model=CommentResponse)
+async def cancel_scheduled_comment(
+    comment_id: int,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Withdraw a scheduled post before dispatch, returning it to approved."""
+    comment = (
+        await db.execute(select(Comment).where(Comment.id == comment_id))
+    ).scalar_one_or_none()
+    if comment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+
+    await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
+    await db.refresh(comment)
+
+    if comment.state != "scheduled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only a scheduled post can be cancelled (current state: '{comment.state}')",
+        )
+
+    comment.state = "approved"
+    comment.due_at = None
+    comment.confirmed_text = None
+    comment.posting_channel_id = None
+    comment.posting_identity = None
+    comment.last_error = None
+    await db.commit()
+    await db.refresh(comment)
+    return _to_comment_response(comment)
+
+
+@router.post("/{comment_id}/recover", response_model=CommentResponse)
+async def recover_uncertain_comment(
+    comment_id: int,
+    payload: RecoverCommentRequest,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Manually resolve an uncertain send after verifying on YouTube."""
+    comment = (
+        await db.execute(select(Comment).where(Comment.id == comment_id))
+    ).scalar_one_or_none()
+    if comment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+
+    await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
+    await db.refresh(comment)
+
+    if comment.state != "uncertain":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only an uncertain send can be manually recovered (state: '{comment.state}')",
+        )
+
+    if payload.outcome == "verified_posted":
+        yt_id = (payload.youtube_comment_id or "").strip()
+        if not yt_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="youtube_comment_id is required when outcome is verified_posted",
+            )
+        comment.state = "posted"
+        comment.youtube_comment_id = yt_id
+        comment.posted_at = datetime.now(UTC)
+        comment.last_error = None
+    elif payload.outcome == "confirmed_not_sent":
+        comment.state = "approved"
+        comment.due_at = None
+        comment.in_flight_at = None
+        comment.confirmed_text = None
+        comment.posting_channel_id = None
+        comment.posting_identity = None
+        comment.last_error = "Confirmed non-delivery; fresh Publish confirmation required"
+    else:
+        comment.last_error = "Inconclusive verification; send remains blocked"
+
+    await db.commit()
+    await db.refresh(comment)
+    return _to_comment_response(comment)
+
+
+@router.post("/custom", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
+async def create_custom_comment(
+    payload: CustomCommentCreate,
+    _: Annotated[User, Depends(require_admin_write)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Save an admin-authored custom comment as approved for a monitored video."""
+    clean_text = " ".join(payload.text.split())
+    if not clean_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Comment text cannot be empty",
+        )
+
+    video = (
+        await db.execute(select(Video).where(Video.id == payload.video_id).with_for_update())
+    ).scalar_one_or_none()
+    if video is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+
+    await db.execute(
+        update(Comment)
+        .where(Comment.video_id == video.id, Comment.state == "approved")
+        .values(state="pending_review", approved_at=None)
+    )
+
+    custom_comment = Comment(
+        video_id=video.id,
+        tone="custom",
+        text=clean_text,
+        relevance_score=100,
+        originality_score=100,
+        engagement_score=100,
+        naturalness_score=100,
+        rank_score=100,
+        state="approved",
+        is_initial=False,
+        approved_at=datetime.now(UTC),
+    )
+    db.add(custom_comment)
+    await db.commit()
+    await db.refresh(custom_comment)
+    return _to_comment_response(custom_comment)

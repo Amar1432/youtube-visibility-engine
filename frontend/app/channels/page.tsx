@@ -107,7 +107,7 @@ export default function ChannelsPage() {
         <h2 className="text-sm font-semibold">Add channel</h2>
         <form onSubmit={handleAdd} className="mt-3 grid gap-3 md:grid-cols-4">
           <Input
-            placeholder="YouTube Channel ID (UC...)"
+            placeholder="Channel ID (UC...), @handle, or URL"
             value={channelId}
             onChange={(e) => setChannelId(e.target.value)}
             required

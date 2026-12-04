@@ -18,6 +18,12 @@ os.environ.setdefault(
 os.environ.setdefault("JWT_SECRET", "test-secret-key-with-sufficient-length-32")
 os.environ.setdefault("PUBLIC_BASE_URL", "http://localhost:8000")
 os.environ.setdefault("ENABLE_SCHEDULER", "false")
+os.environ.setdefault(
+    "TOKEN_ENCRYPTION_KEY",
+    "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+)
+os.environ.setdefault("GOOGLE_CLIENT_ID", "test-google-client-id")
+os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
 
 from app.db import async_session_factory, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -41,7 +47,7 @@ async def clean_state() -> AsyncIterator[None]:
     async with async_session_factory() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE comments, videos, subscriptions, channels, users "
+                "TRUNCATE TABLE oauth_accounts, comments, videos, subscriptions, channels, users "
                 "RESTART IDENTITY CASCADE"
             )
         )

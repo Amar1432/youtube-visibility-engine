@@ -2,10 +2,10 @@
 
 ## Current Progress
 
-- Current milestone: M5 — Confirmed publishing.
-- Current task: M5.1 — Add the optional publishing account and Settings API/UI.
-- Blockers: None.
-- Next step: Add `oauth_accounts` model and migration, Google OAuth start/callback/disconnect routes, and Settings API/UI.
+- Current milestone: M6 — Deployment and acceptance.
+- Current task: M6.4 — Deploy from the README on the 1 GB Oracle VM and exercise backup/restore and live acceptance checks.
+- Blockers: Requires target Oracle Cloud 1 GB VM, domain DNS/TLS, and live Google/Nebius credentials.
+- Next step: Deploy via Docker Compose on the 1 GB VM using `README.md`, run backup/restore, and execute M6.4 & M6.5 acceptance checks.
 
 ## Milestone 1 — Backend foundation and admin access
 
@@ -80,12 +80,12 @@ Goal: Dispatch only the version the admin confirmed and recover safely from inte
 
 ### Tasks
 
-- [ ] M5.1 — Add the optional publishing account and Settings API/UI. Implement Google OAuth with the PRD §6 scope, state validation, encrypted tokens, refresh and revocation. Show the connected channel and a publishing switch that defaults off.
-- [ ] M5.2 — Add Publish confirmation showing exact text, video and identity. Persist the confirmed version, identity and due time 30–300 seconds ahead. Support cancellation and require a new confirmation to reschedule.
-- [ ] M5.3 — Lock the video and reserve capacity atomically. Enforce one post per video and 20 per posting account per Kolkata calendar day, including reservations. Recheck across midnight and leave a capped draft approved.
-- [ ] M5.4 — At dispatch recheck text, draft checks, approval, identity, source, switch and capacity. Cancel stale work. On source removal or disconnect cancel pending posts, and on disconnect clear credentials. Require fresh confirmation after identity changes.
-- [ ] M5.5 — Send the top-level comment and save its YouTube ID, video, posting identity and posted time. Close alternatives on success. Surface disabled comments, authorization and quota failures in the queue.
-- [ ] M5.6 — Persist an in-flight marker before sending. Provide a manual recovery procedure that records a verified post by ID, releases the reservation after confirmed non-delivery, or keeps an inconclusive send blocked. Require fresh confirmation for a new attempt.
+- [x] M5.1 — Add the optional publishing account and Settings API/UI. Implement Google OAuth with the PRD §6 scope, state validation, encrypted tokens, refresh and revocation. Show the connected channel and a publishing switch that defaults off.
+- [x] M5.2 — Add Publish confirmation showing exact text, video and identity. Persist the confirmed version, identity and due time 30–300 seconds ahead. Support cancellation and require a new confirmation to reschedule.
+- [x] M5.3 — Lock the video and reserve capacity atomically. Enforce one post per video and 20 per posting account per Kolkata calendar day, including reservations. Recheck across midnight and leave a capped draft approved.
+- [x] M5.4 — At dispatch recheck text, draft checks, approval, identity, source, switch and capacity. Cancel stale work. On source removal or disconnect cancel pending posts, and on disconnect clear credentials. Require fresh confirmation after identity changes.
+- [x] M5.5 — Send the top-level comment and save its YouTube ID, video, posting identity and posted time. Close alternatives on success. Surface disabled comments, authorization and quota failures in the queue.
+- [x] M5.6 — Persist an in-flight marker before sending. Provide a manual recovery procedure that records a verified post by ID, releases the reservation after confirmed non-delivery, or keeps an inconclusive send blocked. Require fresh confirmation for a new attempt.
 
 ### Completion Criteria
 
@@ -98,9 +98,9 @@ Goal: Run the complete workflow on the 1 GB Oracle VM.
 
 ### Tasks
 
-- [ ] M6.1 — Schedule cleanup of obsolete retry details and policy-required refresh or removal of stored YouTube data. Test retention and disconnect cleanup alongside local review history.
-- [ ] M6.2 — Package the static frontend in Nginx and the single-worker backend in its own image. Configure HTTPS and same-origin API/webhook proxying. Run both with private, volume-backed PostgreSQL in three Compose services.
-- [ ] M6.3 — Configure GitHub Actions to run checks before building images off-VM. Write the placeholder environment example and README covering DNS, TLS, Google API setup, both callbacks, model verification, migrations, admin setup, Compose startup and database backup/restore.
+- [x] M6.1 — Schedule cleanup of obsolete retry details and policy-required refresh or removal of stored YouTube data. Test retention and disconnect cleanup alongside local review history.
+- [x] M6.2 — Package the static frontend in Nginx and the single-worker backend in its own image. Configure HTTPS and same-origin API/webhook proxying. Run both with private, volume-backed PostgreSQL in three Compose services.
+- [x] M6.3 — Configure GitHub Actions to run checks before building images off-VM. Write the placeholder environment example and README covering DNS, TLS, Google API setup, both callbacks, model verification, migrations, admin setup, Compose startup and database backup/restore.
 - [ ] M6.4 — Deploy from the README and exercise a backup and restore. Verify two live subscriptions, renewal and removal, and one explicitly confirmed post on a controlled test video. Match its saved ID to YouTube.
 - [ ] M6.5 — Run the PRD §9 replay, review and mocked failure cases. On the 1 GB VM, measure idle pickup and receipt-to-ready times, use the queue during a small burst, and restart with pending work.
 

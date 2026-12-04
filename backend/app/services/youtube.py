@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import httpx
 
@@ -16,6 +17,18 @@ class YouTubeTransientError(YouTubeAPIError):
 
 class YouTubeChannelNotFoundError(YouTubeAPIError):
     """Raised when a YouTube channel ID does not exist."""
+
+
+class YouTubePublishError(YouTubeAPIError):
+    """Definitive non-delivery failure from commentThreads.insert."""
+
+    def __init__(self, category: str, message: str) -> None:
+        super().__init__(message)
+        self.category = category
+
+
+class YouTubeUncertainError(YouTubeAPIError):
+    """Timeout/5xx during commentThreads.insert where delivery is uncertain."""
 
 
 @dataclass(slots=True)
@@ -72,24 +85,43 @@ async def _get_json(
     return response.json()
 
 
+def parse_channel_identifier(raw_input: str) -> tuple[str, str]:
+    """Parse a UC... channel ID, @handle, or YouTube channel URL into ('id'|'forHandle', value)."""
+    cleaned = raw_input.strip()
+    if cleaned.startswith(("http://", "https://")):
+        parsed = urlparse(cleaned)
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0] == "channel" and parts[1].startswith("UC"):
+            return "id", parts[1]
+        if parts and parts[0].startswith("@"):
+            return "forHandle", parts[0].lstrip("@")
+
+    if cleaned.startswith("@"):
+        return "forHandle", cleaned.lstrip("@")
+    if cleaned.startswith("UC") and len(cleaned) >= 12 and " " not in cleaned:
+        return "id", cleaned
+    return "forHandle", cleaned
+
+
 async def fetch_channel_info(
-    youtube_channel_id: str,
+    channel_identifier: str,
     client: httpx.AsyncClient | None = None,
 ) -> YouTubeChannelInfo:
-    """Validate a public YouTube channel ID and resolve its title."""
+    """Validate a public YouTube channel by ID, @handle, or URL and resolve its title."""
+    param_key, param_val = parse_channel_identifier(channel_identifier)
     data = await _get_json(
         "channels",
-        {"part": "snippet", "id": youtube_channel_id},
+        {"part": "snippet", param_key: param_val},
         client=client,
     )
     items = data.get("items") or []
     if not items:
-        raise YouTubeChannelNotFoundError(f"YouTube channel '{youtube_channel_id}' not found")
+        raise YouTubeChannelNotFoundError(f"YouTube channel '{channel_identifier}' not found")
 
     item = items[0]
-    title = (item.get("snippet") or {}).get("title") or youtube_channel_id
+    title = (item.get("snippet") or {}).get("title") or channel_identifier
     return YouTubeChannelInfo(
-        youtube_channel_id=item.get("id") or youtube_channel_id,
+        youtube_channel_id=item.get("id") or param_val,
         title=title,
     )
 
@@ -130,3 +162,91 @@ async def fetch_video_metadata(
         view_count=view_count,
         privacy_status=status_obj.get("privacyStatus") or "",
     )
+
+
+async def post_top_level_comment(
+    access_token: str,
+    youtube_video_id: str,
+    text: str,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Publish a top-level comment via commentThreads.insert and return its YouTube comment ID."""
+    settings = get_settings()
+    url = f"{settings.youtube_api_base_url.rstrip('/')}/commentThreads"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    params = {"part": "snippet"}
+    body = {
+        "snippet": {
+            "videoId": youtube_video_id,
+            "topLevelComment": {"snippet": {"textOriginal": text}},
+        }
+    }
+
+    try:
+        if client is not None:
+            response = await client.post(
+                url, headers=headers, params=params, json=body, timeout=20.0
+            )
+        else:
+            async with httpx.AsyncClient(timeout=20.0) as owned_client:
+                response = await owned_client.post(
+                    url, headers=headers, params=params, json=body
+                )
+    except httpx.HTTPError as exc:
+        raise YouTubeUncertainError(f"Network/timeout error during publish: {exc}") from exc
+
+    if response.status_code >= 500:
+        raise YouTubeUncertainError(
+            f"YouTube server error during publish: HTTP {response.status_code}"
+        )
+
+    if response.status_code == 401:
+        raise YouTubePublishError("auth_expired", "YouTube authorization expired or revoked")
+
+    if response.status_code == 403:
+        raw_text = response.text.lower()
+        if "commentsdisabled" in raw_text or "disabled" in raw_text:
+            raise YouTubePublishError("disabled_comments", "Comments are disabled on this video")
+        if "quotaexceeded" in raw_text or "dailylimitexceeded" in raw_text:
+            raise YouTubePublishError("quota_exceeded", "YouTube API quota exhausted")
+        raise YouTubePublishError("forbidden", "YouTube rejected comment publish (403)")
+
+    if response.status_code >= 400:
+        raise YouTubePublishError(
+            "bad_request", f"YouTube rejected comment publish: HTTP {response.status_code}"
+        )
+
+    data = response.json()
+    comment_id = data.get("id")
+    if not comment_id:
+        raise YouTubeUncertainError("YouTube response missing comment ID")
+    return str(comment_id)
+
+
+async def rate_video(
+    access_token: str,
+    youtube_video_id: str,
+    rating: str = "like",
+    client: httpx.AsyncClient | None = None,
+) -> None:
+    """Rate a YouTube video (e.g. 'like') using the connected OAuth account."""
+    settings = get_settings()
+    url = f"{settings.youtube_api_base_url.rstrip('/')}/videos/rate"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    params = {"id": youtube_video_id, "rating": rating}
+
+    try:
+        if client is not None:
+            response = await client.post(url, headers=headers, params=params, timeout=15.0)
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as owned_client:
+                response = await owned_client.post(url, headers=headers, params=params)
+    except httpx.HTTPError as exc:
+        raise YouTubeAPIError(f"Network error rating video: {exc}") from exc
+
+    if response.status_code == 401:
+        raise YouTubePublishError("auth_expired", "YouTube authorization expired or revoked")
+    if response.status_code >= 400:
+        raise YouTubePublishError(
+            "rate_failed", f"YouTube rejected video rating: HTTP {response.status_code}"
+        )

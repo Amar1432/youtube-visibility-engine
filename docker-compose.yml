@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yve}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-youtube_visibility_engine}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=25
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yve} -d ${POSTGRES_DB:-youtube_visibility_engine}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 256m
+
+  backend:
+    image: ${BACKEND_IMAGE:-yve-backend:latest}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - internal
+    mem_limit: 384m
+
+  nginx:
+    image: ${FRONTEND_IMAGE:-yve-nginx:latest}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${TLS_CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+      - ${CERTBOT_WWW_DIR:-./deploy/certbot}:/var/www/certbot:ro
+    depends_on:
+      - backend
+    networks:
+      - internal
+    mem_limit: 128m
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    driver: bridge

@@ -9,6 +9,9 @@ from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
 from app.routes.comments import router as comments_router
+from app.routes.oauth import router as oauth_router
+from app.routes.settings import router as settings_router
+from app.routes.telegram import router as telegram_router
 from app.routes.videos import router as videos_router
 from app.routes.webhook import router as webhook_router
 from app.schemas import StatusResponse
@@ -38,6 +41,8 @@ api_router.include_router(channels_router)
 api_router.include_router(videos_router)
 api_router.include_router(comments_router)
 api_router.include_router(analytics_router)
+api_router.include_router(oauth_router)
+api_router.include_router(settings_router)
 
 
 @api_router.get("/health", response_model=StatusResponse, tags=["health"])
@@ -49,3 +54,4 @@ async def health() -> StatusResponse:
 
 app.include_router(api_router)
 app.include_router(webhook_router)
+app.include_router(telegram_router)

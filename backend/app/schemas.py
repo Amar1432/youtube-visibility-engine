@@ -44,7 +44,7 @@ class SubscriptionResponse(BaseModel):
 class ChannelCreate(BaseModel):
     """Payload to start monitoring a public YouTube channel."""
 
-    youtube_channel_id: str = Field(min_length=1, max_length=64)
+    youtube_channel_id: str = Field(min_length=1, max_length=255)
     display_name: str | None = Field(default=None, max_length=255)
     category: str = Field(default="", max_length=100)
     monitoring_started_at: datetime | None = None
@@ -151,3 +151,81 @@ class AnalyticsResponse(BaseModel):
     comments_generated: int
     comments_approved: int
     comments_posted: int
+
+
+class SettingsResponse(BaseModel):
+    """Publishing account connection and switch state."""
+
+    connected: bool
+    posting_channel_id: str | None
+    posting_channel_name: str | None
+    publishing_enabled: bool
+    daily_publish_limit: int
+    daily_used_count: int
+
+
+class SettingsUpdateRequest(BaseModel):
+    """Toggle publishing on or off."""
+
+    publishing_enabled: bool
+
+
+class PublishCommentRequest(BaseModel):
+    """Explicit confirmation to schedule an approved comment for publishing."""
+
+    delay_seconds: int = Field(default=60, ge=30, le=300)
+
+
+class RecoverCommentRequest(BaseModel):
+    """Manual recovery action for an uncertain send."""
+
+    outcome: str = Field(pattern="^(verified_posted|confirmed_not_sent|inconclusive)$")
+    youtube_comment_id: str | None = Field(default=None, max_length=128)
+
+
+class CustomCommentCreate(BaseModel):
+    """Admin-authored custom comment for a monitored video."""
+
+    video_id: int
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class CommentReportSummary(BaseModel):
+    """Summary counts for filtered comment reports."""
+
+    total: int
+    pending_review: int
+    approved: int
+    scheduled: int
+    posted: int
+    rejected: int
+    failed: int
+    uncertain: int
+
+
+class CommentReportItem(BaseModel):
+    """Single comment row in the channel-filtered report."""
+
+    id: int
+    video_id: int
+    youtube_video_id: str
+    video_title: str | None
+    video_url: str
+    channel_id: int
+    channel_name: str
+    tone: str
+    text: str
+    rank_score: int
+    state: str
+    created_at: datetime
+    approved_at: datetime | None
+    posted_at: datetime | None
+    youtube_comment_id: str | None
+    last_error: str | None
+
+
+class CommentReportResponse(BaseModel):
+    """Channel-filtered comment report payload."""
+
+    summary: CommentReportSummary
+    items: list[CommentReportItem]

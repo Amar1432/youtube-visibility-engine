@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import async_session_factory
 from app.models import Channel, Subscription, Video
 from app.services.draft_generation import generate_drafts_for_video
+from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
 from app.services.websub import WebSubError, generate_hub_secret, request_hub_subscription
 from app.services.youtube import (
     YouTubeAPIError,
@@ -277,7 +278,84 @@ async def process_pending_videos() -> int:
             async with async_session_factory() as session:
                 await generate_drafts_for_video(session, eligible_id)
             processed += 1
+
+        async with async_session_factory() as session:
+            await recover_interrupted_in_flight(session)
+            processed += await dispatch_due_comments(session)
     return processed
+
+
+async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[str, int]:
+    """Clear obsolete retry details and refresh/remove stale YouTube API metadata."""
+    settings = get_settings()
+    now = now_utc or datetime.now(UTC)
+    retry_cutoff = now - timedelta(days=settings.retry_detail_retention_days)
+    yt_cutoff = now - timedelta(days=settings.youtube_data_retention_days)
+
+    terminal_states = ("ready", "skipped", "unavailable", "insufficient_context", "no_drafts")
+
+    async with async_session_factory() as session:
+        # 1. Refresh or scrub stored YouTube metadata older than 30 days (policy compliance),
+        #    while preserving local review history (comments, approvals, posted IDs).
+        stale_videos = (
+            await session.execute(
+                select(Video)
+                .options(selectinload(Video.channel))
+                .where(
+                    Video.updated_at < yt_cutoff,
+                    (Video.title.is_not(None)) | (Video.description.is_not(None)),
+                )
+            )
+        ).scalars().all()
+
+        refreshed = 0
+        scrubbed = 0
+        for video in stale_videos:
+            should_refresh = (
+                video.channel.is_active and video.processing_state in ("ready", "eligible")
+            )
+            if should_refresh:
+                try:
+                    meta = await fetch_video_metadata(video.youtube_video_id)
+                except YouTubeAPIError:
+                    meta = None
+                if meta is not None:
+                    video.title = meta.title
+                    video.description = meta.description
+                    video.channel_title = meta.channel_title
+                    video.view_count = meta.view_count
+                    refreshed += 1
+                    continue
+
+            video.title = None
+            video.description = None
+            video.channel_title = None
+            video.view_count = None
+            scrubbed += 1
+
+        await session.flush()
+
+        # 2. Clear obsolete retry details on settled videos older than retention window.
+        retry_res = await session.execute(
+            update(Video)
+            .where(
+                Video.processing_state.in_(terminal_states),
+                Video.detected_at < retry_cutoff,
+                (Video.last_error.is_not(None))
+                | (Video.next_retry_at.is_not(None))
+                | (Video.claimed_at.is_not(None)),
+            )
+            .values(last_error=None, next_retry_at=None, claimed_at=None)
+        )
+        cleared_retries = retry_res.rowcount or 0
+
+        await session.commit()
+
+    return {
+        "cleared_retries": cleared_retries,
+        "refreshed": refreshed,
+        "scrubbed": scrubbed,
+    }
 
 
 def start_scheduler() -> None:
@@ -303,6 +381,16 @@ def start_scheduler() -> None:
         seconds=settings.renewal_check_interval_seconds,
         next_run_time=now + timedelta(seconds=5),
         id="check_subscription_renewals",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        cleanup_stored_youtube_data,
+        trigger="interval",
+        seconds=settings.cleanup_interval_seconds,
+        next_run_time=now + timedelta(seconds=30),
+        id="cleanup_stored_youtube_data",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

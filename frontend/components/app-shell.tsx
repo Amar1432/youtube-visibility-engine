@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BarChart3,
   LayoutDashboard,
   ListVideo,
   LogOut,
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { href: "/channels", label: "Channels", icon: Radio },
   { href: "/videos", label: "Videos", icon: ListVideo },
   { href: "/queue", label: "Approval Queue", icon: MessageSquareText },
+  { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

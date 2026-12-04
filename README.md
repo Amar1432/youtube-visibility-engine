@@ -17,7 +17,14 @@ createdb youtube_visibility_engine_test
 cp .env.example .env
 ```
 
-Edit `.env` with your local `DATABASE_URL`, a random `JWT_SECRET` (at least 16 characters), `ADMIN_PASSWORD`, `YOUTUBE_API_KEY` (required for live channel validation and video metadata lookups), and `NEBIUS_API_KEY` / `NEBIUS_MODEL` (default `deepseek-ai/DeepSeek-V4.1-Flash-1017` for draft generation). For live WebSub hub callbacks, `PUBLIC_BASE_URL` must be a publicly reachable HTTPS URL exposing `/webhook`.
+Edit `.env` for local development (`PUBLIC_BASE_URL=http://localhost:8000`, `DATABASE_URL=postgresql+psycopg://amarjeet@localhost:5432/youtube_visibility_engine`, a random `JWT_SECRET`, `ADMIN_PASSWORD`, `YOUTUBE_API_KEY`, `NEBIUS_API_KEY`).
+
+Generate a `TOKEN_ENCRYPTION_KEY` for optional YouTube OAuth publishing:
+
+```bash
+cd backend
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
 ### 2. Install dependencies and run migrations
 
@@ -36,19 +43,36 @@ PYTHONPATH=. uv run python -m app.setup_admin
 
 Running this command again is safe and will not create a second admin user.
 
-### 4. Start the API
+### 4. Verify Nebius model ID
+
+```bash
+cd backend
+uv run python -c '
+import os, json, httpx
+from dotenv import load_dotenv
+load_dotenv("../.env")
+r = httpx.post(
+    f"{os.environ.get(\"NEBIUS_BASE_URL\", \"https://api.tokenfactory.nebius.com/v1\")}/chat/completions",
+    headers={"Authorization": f"Bearer {os.environ[\"NEBIUS_API_KEY\"]}"},
+    json={
+        "model": os.environ.get("NEBIUS_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017"),
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "Return JSON with context and comments."},
+            {"role": "user", "content": json.dumps({"title": "Balcony Herbs", "category": "Gardening", "description": "Growing basil and mint in limited morning sun."})},
+        ],
+    },
+    timeout=30.0,
+)
+print(r.status_code, r.json()["choices"][0]["message"]["content"][:200])
+'
+```
+
+### 5. Start the API and run checks
 
 ```bash
 cd backend
 uv run uvicorn app.main:app --reload
-```
-
-Verify health at `http://localhost:8000/api/health`.
-
-### 5. Run tests and linting
-
-```bash
-cd backend
 PYTHONPATH=. uv run pytest -v
 uv run ruff check app tests
 ```
@@ -62,4 +86,53 @@ bun run lint
 bun run build
 ```
 
-The static export is generated in `frontend/out` and assumes same-origin `/api` proxying in production (or `NEXT_PUBLIC_API_BASE_URL` during local development).
+The static export is generated in `frontend/out` and served over HTTPS by Nginx in production.
+
+---
+
+## Oracle Cloud 1 GB VM Deployment
+
+### 1. DNS & TLS
+1. Point an `A` record for `your-domain.example` to the Oracle Cloud VM's public IPv4 address.
+2. Open ingress ports `80` and `443` in the Oracle VCN security list and VM firewall (`ufw`/`iptables`).
+3. Obtain a Let's Encrypt certificate before starting Nginx (or using `--standalone` on port 80):
+   ```bash
+   sudo certbot certonly --standalone -d your-domain.example
+   ```
+   Set `TLS_CERTS_DIR=/etc/letsencrypt/live/your-domain.example` and `PUBLIC_BASE_URL=https://your-domain.example` in `.env`.
+
+### 2. Google API & Both Callbacks
+1. In Google Cloud Console, enable **YouTube Data API v3** and create `YOUTUBE_API_KEY`.
+2. Configure the OAuth consent screen (`https://www.googleapis.com/auth/youtube.force-ssl`) and create a **Web application** OAuth client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+3. Register the OAuth callback URI:
+   - `https://your-domain.example/api/oauth/youtube/callback`
+4. WebSub notifications use the public callback:
+   - `https://your-domain.example/webhook`
+
+### 3. Pull CI Images, Migrate, Bootstrap Admin, and Start Compose
+Images are built by GitHub Actions (`.github/workflows/ci.yml`) after all backend and frontend checks pass. On the VM:
+
+```bash
+# Set BACKEND_IMAGE and FRONTEND_IMAGE in .env if pulling from GHCR
+docker compose pull
+docker compose up -d db
+docker compose run --rm backend uv run --no-sync alembic upgrade head
+docker compose run --rm backend uv run --no-sync python -m app.setup_admin
+docker compose up -d
+```
+
+Verify all three services (`db`, `backend`, `nginx`) are healthy and `https://your-domain.example/api/health` returns `{"status":"ok"}`.
+
+### 4. Database Backup & Restore
+
+**Backup:**
+```bash
+docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > backup_$(date +%F).sql
+```
+
+**Restore:**
+```bash
+docker compose stop backend
+cat backup_YYYY-MM-DD.sql | docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+docker compose start backend
+```

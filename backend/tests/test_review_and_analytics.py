@@ -296,3 +296,18 @@ async def test_analytics_counts_and_retains_approval_after_posting(
     assert data["comments_generated"] == 3
     assert data["comments_approved"] == 1
     assert data["comments_posted"] == 1
+
+    # Channel-filtered comment report
+    report_all = await client.get("/api/comments/report")
+    assert report_all.status_code == 200
+    assert report_all.json()["summary"]["total"] == 3
+    assert report_all.json()["summary"]["posted"] == 1
+
+    ch_id = report_all.json()["items"][0]["channel_id"]
+    report_posted = await client.get(
+        "/api/comments/report",
+        params={"channel_id": ch_id, "state": "posted", "period": "day"},
+    )
+    assert report_posted.status_code == 200
+    assert len(report_posted.json()["items"]) == 1
+    assert report_posted.json()["items"][0]["id"] == c1_id

@@ -19,6 +19,7 @@ from app.services.nebius import (
     generate_initial_drafts,
     request_replacement_drafts,
 )
+from app.services.telegram import TelegramDraftItem, send_drafts_alert
 
 
 def _validate_batch(
@@ -212,23 +213,24 @@ async def generate_drafts_for_video(session: AsyncSession, video_id: int) -> Non
     video.last_error = None
     video.ready_at = datetime.now(UTC)
 
+    saved_comments: list[Comment] = []
     if accepted:
         accepted.sort(key=lambda d: d.rank_score, reverse=True)
         for draft in accepted:
-            session.add(
-                Comment(
-                    video_id=video.id,
-                    tone=draft.tone,
-                    text=draft.text,
-                    relevance_score=draft.relevance,
-                    originality_score=draft.originality,
-                    engagement_score=draft.engagement,
-                    naturalness_score=draft.naturalness,
-                    rank_score=draft.rank_score,
-                    state="pending_review",
-                    is_initial=True,
-                )
+            comment_row = Comment(
+                video_id=video.id,
+                tone=draft.tone,
+                text=draft.text,
+                relevance_score=draft.relevance,
+                originality_score=draft.originality,
+                engagement_score=draft.engagement,
+                naturalness_score=draft.naturalness,
+                rank_score=draft.rank_score,
+                state="pending_review",
+                is_initial=True,
             )
+            session.add(comment_row)
+            saved_comments.append(comment_row)
         video.processing_state = "ready"
         video.status_reason = None
     else:
@@ -236,3 +238,27 @@ async def generate_drafts_for_video(session: AsyncSession, video_id: int) -> Non
         video.status_reason = "No generated drafts passed validation checks"
 
     await session.commit()
+
+    if saved_comments:
+        await send_drafts_alert(
+            channel_name=channel.display_name,
+            video_title=title,
+            youtube_video_id=video.youtube_video_id,
+            drafts=[
+                TelegramDraftItem(
+                    comment_id=c.id,
+                    tone=c.tone,
+                    rank_score=c.rank_score,
+                    text=c.text,
+                )
+                for c in saved_comments
+            ],
+        )
+
+    if accepted:
+        await send_drafts_alert(
+            channel_name=channel.display_name,
+            video_title=title,
+            youtube_video_id=video.youtube_video_id,
+            drafts=accepted,
+        )
