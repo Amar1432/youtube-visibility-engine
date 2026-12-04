@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f8fafc, #09090b);
+  --surface: light-dark(#ffffff, #111114);
+  --surface-muted: light-dark(#f1f5f9, #18181b);
+  --border: light-dark(#e2e8f0, #27272a);
+  --fg: light-dark(#0f172a, #fafafa);
+  --fg-muted: light-dark(#475569, #a1a1aa);
+  --primary: light-dark(#0f172a, #fafafa);
+  --primary-fg: light-dark(#ffffff, #09090b);
+  --accent: light-dark(#dc2626, #ef4444);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-foreground: var(--fg);
+  --color-muted: var(--fg-muted);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-fg);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -90,3 +91,63 @@ class VideoResponse(BaseModel):
     retry_count: int
     next_retry_at: datetime | None
     last_error: str | None
+
+
+class CommentResponse(BaseModel):
+    """Comment draft version with scores and review/publish state."""
+
+    id: int
+    video_id: int
+    tone: str
+    text: str
+    relevance_score: int
+    originality_score: int
+    engagement_score: int
+    naturalness_score: int
+    rank_score: int
+    state: str
+    is_initial: bool
+    created_at: datetime
+    approved_at: datetime | None
+    posting_identity: str | None
+    due_at: datetime | None
+    posted_at: datetime | None
+    youtube_comment_id: str | None
+    last_error: str | None
+
+
+class CommentGroupResponse(BaseModel):
+    """Approval Queue group for a single video and its active draft alternatives."""
+
+    video_id: int
+    youtube_video_id: str
+    video_url: str
+    title: str | None
+    description: str | None
+    channel_id: int
+    youtube_channel_id: str
+    channel_name: str
+    published_at: datetime | None
+    view_count: int | None
+    detected_at: datetime
+    ready_at: datetime | None
+    processing_state: str
+    context_json: dict[str, Any] | None
+    comments: list[CommentResponse]
+
+
+class CommentEditRequest(BaseModel):
+    """Revised comment text from the admin."""
+
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class AnalyticsResponse(BaseModel):
+    """Dashboard counts for the requested Asia/Kolkata period."""
+
+    period: str
+    active_subscriptions: int
+    videos_detected: int
+    comments_generated: int
+    comments_approved: int
+    comments_posted: int

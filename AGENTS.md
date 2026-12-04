@@ -38,3 +38,8 @@ Run from `backend/`:
 - Run API locally: `uv run uvicorn app.main:app --reload`
 - Run tests: `PYTHONPATH=. uv run pytest -v`
 - Run linter: `uv run ruff check app tests`
+
+Run from `frontend/`:
+- Install dependencies: `bun install`
+- Run linter: `bun run lint`
+- Build static export: `bun run build`

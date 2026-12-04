@@ -52,3 +52,14 @@ cd backend
 PYTHONPATH=. uv run pytest -v
 uv run ruff check app tests
 ```
+
+## Frontend Setup
+
+```bash
+cd frontend
+bun install
+bun run lint
+bun run build
+```
+
+The static export is generated in `frontend/out` and assumes same-origin `/api` proxying in production (or `NEXT_PUBLIC_API_BASE_URL` during local development).

@@ -1,0 +1,150 @@
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface User {
+  id: number;
+  username: string;
+}
+
+export interface Analytics {
+  period: "day" | "week" | "month";
+  active_subscriptions: number;
+  videos_detected: number;
+  comments_generated: number;
+  comments_approved: number;
+  comments_posted: number;
+}
+
+export interface Subscription {
+  status: string;
+  lease_expires_at: string | null;
+  next_renewal_at: string | null;
+  last_error: string | null;
+}
+
+export interface Channel {
+  id: number;
+  youtube_channel_id: string;
+  resolved_name: string;
+  display_name: string;
+  category: string;
+  monitoring_started_at: string;
+  is_active: boolean;
+  subscription: Subscription | null;
+}
+
+export interface VideoItem {
+  id: number;
+  youtube_video_id: string;
+  channel_id: number;
+  youtube_channel_id: string;
+  channel_name: string;
+  video_url: string;
+  title: string | null;
+  description: string | null;
+  channel_title: string | null;
+  published_at: string | null;
+  view_count: number | null;
+  detected_at: string;
+  ready_at: string | null;
+  processing_state: string;
+  status_reason: string | null;
+  retry_count: number;
+  next_retry_at: string | null;
+  last_error: string | null;
+}
+
+export interface CommentItem {
+  id: number;
+  video_id: number;
+  tone: string;
+  text: string;
+  relevance_score: number;
+  originality_score: number;
+  engagement_score: number;
+  naturalness_score: number;
+  rank_score: number;
+  state: string;
+  is_initial: boolean;
+  created_at: string;
+  approved_at: string | null;
+  posting_identity: string | null;
+  due_at: string | null;
+  posted_at: string | null;
+  youtube_comment_id: string | null;
+  last_error: string | null;
+}
+
+export interface CommentGroup {
+  video_id: number;
+  youtube_video_id: string;
+  video_url: string;
+  title: string | null;
+  description: string | null;
+  channel_id: number;
+  youtube_channel_id: string;
+  channel_name: string;
+  published_at: string | null;
+  view_count: number | null;
+  detected_at: string;
+  ready_at: string | null;
+  processing_state: string;
+  context_json: {
+    topic?: string;
+    content_style?: string;
+    key_points?: string[];
+  } | null;
+  comments: CommentItem[];
+}
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+
+function getCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrf = getCookie("yve_csrf_token");
+    if (csrf) {
+      headers.set("X-CSRF-Token", csrf);
+    }
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    method,
+    headers,
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const data = await response.json();
+      if (typeof data?.detail === "string") {
+        detail = data.detail;
+      }
+    } catch {
+      // keep default detail
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  return response.json() as Promise<T>;
+}

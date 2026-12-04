@@ -5,8 +5,10 @@ from fastapi import APIRouter, FastAPI
 
 from app.db import check_db_connection, engine
 from app.jobs import start_scheduler, stop_scheduler
+from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
+from app.routes.comments import router as comments_router
 from app.routes.videos import router as videos_router
 from app.routes.webhook import router as webhook_router
 from app.schemas import StatusResponse
@@ -34,6 +36,8 @@ api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router)
 api_router.include_router(channels_router)
 api_router.include_router(videos_router)
+api_router.include_router(comments_router)
+api_router.include_router(analytics_router)
 
 
 @api_router.get("/health", response_model=StatusResponse, tags=["health"])

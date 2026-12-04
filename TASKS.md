@@ -2,10 +2,10 @@
 
 ## Current Progress
 
-- Current milestone: M4 — Review workspace and dashboard.
-- Current task: M4.1 — Add grouped comment reads and edit, approve and reject actions.
-- Blockers: None. (M3.1 resolved: `audience` inference removed from PRD §5 context schema per YouTube developer policies; `deepseek-ai/DeepSeek-V4.1-Flash-1017` verified on Nebius.)
-- Next step: Add `/api/comments` grouped reads and `PATCH /api/comments/{id}` + `POST /api/comments/{id}/{approve,reject}` endpoints.
+- Current milestone: M5 — Confirmed publishing.
+- Current task: M5.1 — Add the optional publishing account and Settings API/UI.
+- Blockers: None.
+- Next step: Add `oauth_accounts` model and migration, Google OAuth start/callback/disconnect routes, and Settings API/UI.
 
 ## Milestone 1 — Backend foundation and admin access
 
@@ -63,11 +63,11 @@ Goal: Let the admin monitor, review and keep drafts with publishing disconnected
 
 ### Tasks
 
-- [ ] M4.1 — Add grouped comment reads and edit, approve and reject actions. Enforce one approved version per video, clear approval on edit, rerun applicable checks, and preserve history and event timestamps. Rejecting all alternatives skips the video.
-- [ ] M4.2 — Regenerate just the selected tone. Retain the original on failure and require fresh approval after success.
-- [ ] M4.3 — Implement analytics from persisted rows. Count active subscriptions now and each event by its own timestamp. Test Asia/Kolkata day, Monday-week and month boundaries against UTC storage.
-- [ ] M4.4 — Build the static Next.js 15 shell with TypeScript, Tailwind CSS and shadcn/ui, admin sign-in/out, responsive sidebar and dark mode. Wire Dashboard, Channels and Videos to their APIs with the fields in PRD §3.
-- [ ] M4.5 — Build Approval Queue groups newest first with source links and metadata. Sort alternatives by descending score, label AI estimates, expose review actions and stack controls below each draft on mobile.
+- [x] M4.1 — Add grouped comment reads and edit, approve and reject actions. Enforce one approved version per video, clear approval on edit, rerun applicable checks, and preserve history and event timestamps. Rejecting all alternatives skips the video.
+- [x] M4.2 — Regenerate just the selected tone. Retain the original on failure and require fresh approval after success.
+- [x] M4.3 — Implement analytics from persisted rows. Count active subscriptions now and each event by its own timestamp. Test Asia/Kolkata day, Monday-week and month boundaries against UTC storage.
+- [x] M4.4 — Build the static Next.js 15 shell with TypeScript, Tailwind CSS and shadcn/ui, admin sign-in/out, responsive sidebar and dark mode. Wire Dashboard, Channels and Videos to their APIs with the fields in PRD §3.
+- [x] M4.5 — Build Approval Queue groups newest first with source links and metadata. Sort alternatives by descending score, label AI estimates, expose review actions and stack controls below each draft on mobile.
 
 ### Completion Criteria
 

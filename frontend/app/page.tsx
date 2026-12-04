@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Analytics, apiFetch } from "@/lib/api";
+import { Button, Card } from "@/components/ui";
+
+const PERIODS: Array<{ value: "day" | "week" | "month"; label: string }> = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "This week" },
+  { value: "month", label: "This month" },
+];
+
+export default function DashboardPage() {
+  const [period, setPeriod] = useState<"day" | "week" | "month">("day");
+  const [data, setData] = useState<Analytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    apiFetch<Analytics>(`/api/analytics?period=${period}`)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || "Failed to load analytics");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [period]);
+
+  const cards = [
+    {
+      label: "Active subscriptions",
+      value: data?.active_subscriptions ?? "—",
+      hint: "Live WebSub channels",
+    },
+    {
+      label: "Videos detected",
+      value: data?.videos_detected ?? "—",
+      hint: "Asia/Kolkata boundary",
+    },
+    {
+      label: "Comments generated",
+      value: data?.comments_generated ?? "—",
+      hint: "By creation timestamp",
+    },
+    {
+      label: "Comments approved",
+      value: data?.comments_approved ?? "—",
+      hint: "Retained after posting",
+    },
+    {
+      label: "Comments posted",
+      value: data?.comments_posted ?? "—",
+      hint: "Confirmed YouTube writes",
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+          <p className="text-sm text-muted">
+            Monitoring and review summary (Asia/Kolkata calendar boundaries).
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {PERIODS.map((p) => (
+            <Button
+              key={p.value}
+              variant={period === p.value ? "primary" : "outline"}
+              onClick={() => setPeriod(p.value)}
+            >
+              {p.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </Card>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {cards.map((item) => (
+          <Card key={item.label} className="p-5">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted">
+              {item.label}
+            </p>
+            <p className="mt-2 text-3xl font-semibold tabular-nums">
+              {item.value}
+            </p>
+            <p className="mt-1 text-xs text-muted">{item.hint}</p>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
