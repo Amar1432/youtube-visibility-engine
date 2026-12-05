@@ -196,7 +196,7 @@ class SettingsUpdateRequest(BaseModel):
     auto_reply_enabled: bool | None = None
     auto_like_enabled: bool | None = None
     comment_language: Literal["english", "hindi", "hinglish"] | None = None
-    custom_generation_prompt: str | None = Field(default=None, max_length=4000)
+    custom_generation_prompt: str | None = Field(default=None, max_length=20000)
 
 
 class PublishCommentRequest(BaseModel):

@@ -204,6 +204,18 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       const data = await response.json();
       if (typeof data?.detail === "string") {
         detail = data.detail;
+      } else if (Array.isArray(data?.detail) && data.detail.length > 0) {
+        detail = data.detail
+          .map((item: { loc?: unknown[]; msg?: string }) => {
+            const field = Array.isArray(item.loc)
+              ? item.loc.slice(1).join(".")
+              : "";
+            return field && item.msg
+              ? `${field}: ${item.msg}`
+              : item.msg || "";
+          })
+          .filter(Boolean)
+          .join("; ");
       }
     } catch {
       // keep default detail
