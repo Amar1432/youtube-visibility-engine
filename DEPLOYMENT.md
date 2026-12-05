@@ -1,0 +1,230 @@
+# Deployment Guide
+
+This guide covers deploying **YouTube Visibility Engine** on a 1 GB RAM Ubuntu VM using Docker Compose (`db`, `backend`, `nginx`) and Let's Encrypt TLS.
+
+> **Security note:** Never commit `.env`, TLS private keys, OAuth client secrets, API keys, or bot tokens to source control. Use placeholders in examples and keep `.env` only on the target host.
+
+---
+
+## 1. Prerequisites
+
+- Ubuntu 22.04 / 24.04 VM (1 GB+ RAM) with SSH access
+- A domain name with an `A` record pointing to the VM's public IPv4 address (`your-domain.example`)
+- Accounts / credentials for:
+  - Google Cloud Console (YouTube Data API v3 key + optional OAuth 2.0 Web Client)
+  - Nebius Token Factory (`NEBIUS_API_KEY`)
+  - Optional Telegram Bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`)
+
+---
+
+## 2. VM Bootstrap (1 GB RAM)
+
+### 2.1 Add 2 GB Swap (Recommended for Next.js static builds on 1 GB VMs)
+
+```bash
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+### 2.2 Install Docker Engine & Compose Plugin
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl gnupg
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+  $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+sudo usermod -aG docker "$USER"
+```
+
+Log out and back in so the `docker` group takes effect.
+
+### 2.3 Firewall & Cloud Security Rules
+
+1. Open inbound TCP ports **80** and **443** in your cloud provider's security list / firewall.
+2. On the VM itself (for example, Oracle Ubuntu images with a default `REJECT` rule in `iptables`), allow ports `80` and `443` before any catch-all reject rule, and persist them:
+
+```bash
+sudo iptables -I INPUT 5 -p tcp --dport 80 -j ACCEPT
+sudo iptables -I INPUT 5 -p tcp --dport 443 -j ACCEPT
+sudo apt-get install -y iptables-persistent
+sudo netfilter-persistent save
+```
+
+*(If using `ufw` instead: `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp`.)*
+
+---
+
+## 3. TLS Certificate (Let's Encrypt)
+
+Install Certbot and issue a certificate before starting `nginx` (port 80 must be free during `--standalone`):
+
+```bash
+sudo apt-get install -y certbot
+sudo certbot certonly --standalone -d your-domain.example
+```
+
+Copy or mount the certificates into `./deploy/certs` (or point `TLS_CERTS_DIR` in `.env` to the directory containing `fullchain.pem` and `privkey.pem`):
+
+```bash
+mkdir -p ~/youtube-visibility-engine/deploy/certs
+sudo cp /etc/letsencrypt/live/your-domain.example/fullchain.pem ~/youtube-visibility-engine/deploy/certs/
+sudo cp /etc/letsencrypt/live/your-domain.example/privkey.pem ~/youtube-visibility-engine/deploy/certs/
+sudo chown -R "$USER:$USER" ~/youtube-visibility-engine/deploy/certs
+chmod 600 ~/youtube-visibility-engine/deploy/certs/privkey.pem
+```
+
+> When renewing certificates (`sudo certbot renew`), copy the updated `fullchain.pem` and `privkey.pem` into `deploy/certs/` and reload `nginx`: `docker compose restart nginx`.
+
+---
+
+## 4. Environment Configuration
+
+Clone or sync the repository to `~/youtube-visibility-engine` on the VM, then create `.env` from `.env.example`:
+
+```bash
+cd ~/youtube-visibility-engine
+cp .env.example .env
+```
+
+Generate strong random secrets locally or on the VM:
+
+```bash
+# JWT_SECRET (32+ chars) and TELEGRAM_WEBHOOK_SECRET
+openssl rand -hex 32
+
+# TOKEN_ENCRYPTION_KEY (Fernet key)
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Fill in `.env` with placeholders replaced by your real values:
+
+- `PUBLIC_BASE_URL=https://your-domain.example`
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
+- `DATABASE_URL=postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>`
+- `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`
+- `ADMIN_USERNAME=admin`, `ADMIN_PASSWORD=<strong-password>`
+- `YOUTUBE_API_KEY=<google-api-key>`
+- `NEBIUS_API_KEY=<nebius-api-key>`, `NEBIUS_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017`
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional; required only for publishing/liking)
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET` (optional)
+- `TLS_CERTS_DIR=./deploy/certs`
+
+---
+
+## 5. External Integrations Setup
+
+### 5.1 Google Cloud Console (YouTube API & OAuth)
+
+1. Enable **YouTube Data API v3** and create an API key (`YOUTUBE_API_KEY`).
+2. Configure the **OAuth consent screen**:
+   - Add scope `https://www.googleapis.com/auth/youtube.force-ssl`.
+   - While in **Testing** mode, add your Google/YouTube account email under **Test users** (otherwise Google will block login with `Access blocked`).
+3. Create a **Web application** OAuth 2.0 Client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+4. Add authorized redirect URI:
+   - `https://your-domain.example/api/oauth/youtube/callback`
+5. WebSub channel upload notifications use:
+   - `https://your-domain.example/webhook`
+
+### 5.2 Telegram Bot Webhook & Commands (Optional)
+
+Register the webhook and bot command menu after `nginx` and `backend` are running:
+
+```bash
+# Register webhook
+curl -fsS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://your-domain.example/telegram/webhook",
+    "secret_token": "<TELEGRAM_WEBHOOK_SECRET>",
+    "allowed_updates": ["message", "callback_query"]
+  }'
+
+# Register slash commands
+curl -fsS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setMyCommands" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "commands": [
+      {"command": "like", "description": "Like a video (/like <video_id_or_url>)"},
+      {"command": "comment", "description": "Schedule a custom comment (/comment <video_id_or_url> <text>)"}
+    ]
+  }'
+```
+
+---
+
+## 6. First-Time Start & Database Bootstrap
+
+```bash
+cd ~/youtube-visibility-engine
+docker compose up -d db
+docker compose build backend nginx
+docker compose run --rm backend uv run --no-sync alembic upgrade head
+docker compose run --rm backend uv run --no-sync python -m app.setup_admin
+docker compose up -d
+```
+
+Verify health:
+
+```bash
+curl -fsS https://your-domain.example/api/health
+# Expected: {"status":"ok"}
+```
+
+---
+
+## 7. Deploying Updates
+
+1. Sync updated code to the VM (if deploying from macOS via `tar`, pass `COPYFILE_DISABLE=1` to avoid `._*` AppleDouble files):
+
+```bash
+COPYFILE_DISABLE=1 tar -czf - backend/app backend/migrations frontend/app frontend/components frontend/lib | \
+  ssh <vm-user>@<vm-host> 'cd ~/youtube-visibility-engine && tar -xzf -'
+```
+
+2. Rebuild, apply migrations, and restart services in order (run migrations before restarting `backend`, and restart `nginx` if `backend` was recreated so Nginx refreshes upstream container DNS):
+
+```bash
+cd ~/youtube-visibility-engine
+docker compose build backend nginx
+docker compose run --rm backend uv run --no-sync alembic upgrade head
+docker compose up -d --no-deps backend nginx
+docker compose restart nginx
+```
+
+3. Verify:
+
+```bash
+curl -fsS https://your-domain.example/api/health
+```
+
+---
+
+## 8. Backup & Restore
+
+### Backup PostgreSQL
+
+```bash
+cd ~/youtube-visibility-engine
+source .env
+docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > "backup_$(date +%F).sql"
+```
+
+### Restore PostgreSQL
+
+```bash
+cd ~/youtube-visibility-engine
+source .env
+docker compose stop backend
+cat backup_YYYY-MM-DD.sql | docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+docker compose start backend
+```
