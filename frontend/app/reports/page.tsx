@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ExternalLink, MessageSquareReply, RefreshCw } from "lucide-react";
 import { apiFetch, Channel, CommentReportResponse } from "@/lib/api";
-import { Badge, Card } from "@/components/ui";
+import { Badge, Button, Card } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 function reportTone(state: string) {
@@ -39,6 +39,8 @@ export default function ReportsPage() {
   const [period, setPeriod] = useState<"all" | "day" | "week" | "month">("all");
   const [report, setReport] = useState<CommentReportResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [checkingReplies, setCheckingReplies] = useState(false);
+  const [replyCheckMsg, setReplyCheckMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,47 +49,79 @@ export default function ReportsPage() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadReport = useCallback(async () => {
     setLoading(true);
     const params = new URLSearchParams({ period });
     if (channelId) params.set("channel_id", channelId);
     if (stateFilter) params.set("state", stateFilter);
 
-    apiFetch<CommentReportResponse>(`/api/comments/report?${params.toString()}`)
-      .then((res) => {
-        if (!cancelled) {
-          setReport(res);
-          setError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load report");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    try {
+      const res = await apiFetch<CommentReportResponse>(
+        `/api/comments/report?${params.toString()}`,
+      );
+      setReport(res);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load report");
+    } finally {
+      setLoading(false);
+    }
   }, [channelId, stateFilter, period]);
+
+  useEffect(() => {
+    void loadReport();
+  }, [loadReport]);
+
+  async function handleCheckReplies() {
+    setCheckingReplies(true);
+    setReplyCheckMsg(null);
+    try {
+      const res = await apiFetch<{ checked_comments: number; new_replies: number }>(
+        "/api/comments/check-replies",
+        { method: "POST" },
+      );
+      setReplyCheckMsg(
+        `Checked ${res.checked_comments} posted comment(s); found ${res.new_replies} new repl${res.new_replies === 1 ? "y" : "ies"}.`,
+      );
+      await loadReport();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to check replies",
+      );
+    } finally {
+      setCheckingReplies(false);
+    }
+  }
 
   const summary = report?.summary;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Comment Reports
-        </h1>
-        <p className="text-sm text-muted">
-          Inspect generated, approved, posted, rejected, and failed comments
-          filtered by channel.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Comment Reports
+          </h1>
+          <p className="text-sm text-muted">
+            Inspect generated, approved, posted, rejected, and failed comments
+            filtered by channel.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          disabled={checkingReplies}
+          onClick={handleCheckReplies}
+        >
+          <RefreshCw
+            className={`mr-1.5 h-3.5 w-3.5 ${checkingReplies ? "animate-spin" : ""}`}
+          />
+          {checkingReplies ? "Checking replies..." : "Check Replies"}
+        </Button>
       </div>
+
+      {replyCheckMsg && (
+        <Card className="p-3 text-xs text-muted">{replyCheckMsg}</Card>
+      )}
 
       <Card className="p-4">
         <div className="grid gap-3 md:grid-cols-3">
@@ -237,6 +271,39 @@ export default function ReportsPage() {
                 <p className="text-xs text-red-600 dark:text-red-400">
                   {item.last_error}
                 </p>
+              )}
+
+              {item.replies && item.replies.length > 0 && (
+                <div className="mt-2 space-y-2 rounded-lg border border-border bg-surface-muted/40 p-3">
+                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                    <MessageSquareReply className="h-3.5 w-3.5" />
+                    Replies ({item.replies.length})
+                  </p>
+                  {item.replies.map((reply) => (
+                    <div
+                      key={reply.id}
+                      className="border-l-2 border-emerald-500/50 pl-3 text-xs space-y-0.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-muted">
+                        <span className="font-medium text-foreground">
+                          {reply.author_display_name}
+                        </span>
+                        {reply.published_at && (
+                          <span>{formatKolkataDateTime(reply.published_at)}</span>
+                        )}
+                        <a
+                          href={`https://www.youtube.com/watch?v=${item.youtube_video_id}&lc=${reply.youtube_reply_id}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline underline-offset-2"
+                        >
+                          View on YouTube
+                        </a>
+                      </div>
+                      <p className="text-sm text-foreground">{reply.text}</p>
+                    </div>
+                  ))}
+                </div>
               )}
             </Card>
           ))}

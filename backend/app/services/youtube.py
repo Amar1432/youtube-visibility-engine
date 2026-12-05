@@ -250,3 +250,106 @@ async def rate_video(
         raise YouTubePublishError(
             "rate_failed", f"YouTube rejected video rating: HTTP {response.status_code}"
         )
+
+
+@dataclass(slots=True)
+class CommentReplyInfo:
+    """Normalized reply metadata from YouTube Data API."""
+
+    youtube_reply_id: str
+    author_display_name: str
+    author_channel_id: str | None
+    text: str
+    published_at: datetime | None
+
+
+def _parse_reply_item(item: dict) -> CommentReplyInfo | None:
+    reply_id = str(item.get("id") or "").strip()
+    snippet = item.get("snippet") or {}
+    text = (snippet.get("textOriginal") or snippet.get("textDisplay") or "").strip()
+    if not reply_id or not text:
+        return None
+    author_channel = snippet.get("authorChannelId") or {}
+    return CommentReplyInfo(
+        youtube_reply_id=reply_id,
+        author_display_name=str(snippet.get("authorDisplayName") or "YouTube user"),
+        author_channel_id=author_channel.get("value") if isinstance(author_channel, dict) else None,
+        text=text,
+        published_at=_parse_iso_datetime(snippet.get("publishedAt")),
+    )
+
+
+async def fetch_comment_replies(
+    youtube_comment_ids: list[str],
+    client: httpx.AsyncClient | None = None,
+) -> dict[str, list[CommentReplyInfo]]:
+    """Fetch replies for top-level YouTube comment IDs via commentThreads.list."""
+    settings = get_settings()
+    api_key = settings.youtube_api_key.strip()
+    unique_ids = list(
+        dict.fromkeys(cid.strip() for cid in youtube_comment_ids if cid and cid.strip())
+    )
+    if not api_key or not unique_ids:
+        return {}
+
+    base = settings.youtube_api_base_url.rstrip("/")
+    results: dict[str, list[CommentReplyInfo]] = {}
+
+    async def _get(url: str, params: dict[str, str | int]) -> httpx.Response:
+        if client is not None:
+            return await client.get(url, params=params, timeout=15.0)
+        async with httpx.AsyncClient(timeout=15.0) as owned_client:
+            return await owned_client.get(url, params=params)
+
+    for i in range(0, len(unique_ids), 50):
+        batch = unique_ids[i : i + 50]
+        try:
+            resp = await _get(
+                f"{base}/commentThreads",
+                {
+                    "part": "snippet,replies",
+                    "id": ",".join(batch),
+                    "textFormat": "plainText",
+                    "key": api_key,
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise YouTubeTransientError(f"Network error fetching comment replies: {exc}") from exc
+
+        if resp.status_code in (429, 500, 502, 503, 504):
+            raise YouTubeTransientError(
+                f"YouTube transient error fetching replies: HTTP {resp.status_code}"
+            )
+        if resp.status_code >= 400:
+            continue
+
+        for thread in resp.json().get("items") or []:
+            thread_id = str(thread.get("id") or "").strip()
+            if not thread_id:
+                continue
+            total_count = int(((thread.get("snippet") or {}).get("totalReplyCount")) or 0)
+            raw_replies = (thread.get("replies") or {}).get("comments") or []
+
+            # commentThreads.list caps inline replies at 5; fetch full list if needed.
+            if total_count > len(raw_replies):
+                try:
+                    full_resp = await _get(
+                        f"{base}/comments",
+                        {
+                            "part": "snippet",
+                            "parentId": thread_id,
+                            "textFormat": "plainText",
+                            "maxResults": 50,
+                            "key": api_key,
+                        },
+                    )
+                    if full_resp.status_code == 200:
+                        raw_replies = full_resp.json().get("items") or raw_replies
+                except httpx.HTTPError:
+                    pass
+
+            parsed = [p for item in raw_replies if (p := _parse_reply_item(item)) is not None]
+            if parsed:
+                results[thread_id] = parsed
+
+    return results

@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     video_worker_interval_seconds: int = 10
     video_max_retries: int = 5
     video_retry_base_seconds: int = 30
+    reply_check_interval_seconds: int = 300
     renewal_check_interval_seconds: int = 86400
     cleanup_interval_seconds: int = 86400
     retry_detail_retention_days: int = 7

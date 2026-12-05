@@ -43,6 +43,34 @@ Each comment object must have:
 
 If the topic is unclear from the metadata, return "comments": [] and set "context"."""
 
+DEFAULT_SYSTEM_PROMPT = _SYSTEM_PROMPT
+
+_LANGUAGE_INSTRUCTIONS = {
+    "english": (
+        'Language requirement: Write every comment "text" in natural, conversational English.'
+    ),
+    "hindi": (
+        'Language requirement: Write every comment "text" in natural, conversational Hindi '
+        "using Devanagari script (हिंदी), keeping technical terms natural where appropriate."
+    ),
+    "hinglish": (
+        'Language requirement: Write every comment "text" in natural, conversational Hinglish '
+        "(everyday Hindi mixed with English written in Latin/Roman script, like Indian "
+        "YouTube viewers write)."
+    ),
+}
+
+
+def build_system_prompt(
+    comment_language: str = "english",
+    custom_prompt: str | None = None,
+) -> str:
+    """Build the system prompt from custom or default template plus language directive."""
+    base = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
+    lang_key = (comment_language or "english").strip().lower()
+    lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
+    return f"{base}\n\n{lang_note}"
+
 
 def build_untrusted_metadata_payload(title: str, category: str, description: str) -> dict[str, str]:
     """Build the strictly bounded, untrusted metadata payload (max 2,000-char description)."""
@@ -101,11 +129,14 @@ async def generate_initial_drafts(
     category: str,
     description: str,
     client: httpx.AsyncClient | None = None,
+    comment_language: str = "english",
+    custom_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Request context, drafts, and scores in one initial request per video."""
     metadata = build_untrusted_metadata_payload(title, category, description)
+    system_prompt = build_system_prompt(comment_language, custom_prompt)
     messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": (
@@ -124,9 +155,12 @@ async def request_replacement_drafts(
     failed_tones: list[tuple[str, list[str]]],
     accepted_texts: list[str],
     client: httpx.AsyncClient | None = None,
+    comment_language: str = "english",
+    custom_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Batch invalid candidates into at most one replacement request."""
     metadata = build_untrusted_metadata_payload(title, category, description)
+    system_prompt = build_system_prompt(comment_language, custom_prompt)
     instructions = {
         "untrusted_metadata": metadata,
         "replace_tones": [
@@ -136,7 +170,7 @@ async def request_replacement_drafts(
         "avoid_similarity_with": accepted_texts,
     }
     messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": (

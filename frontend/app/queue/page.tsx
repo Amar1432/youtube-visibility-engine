@@ -323,6 +323,44 @@ export default function QueuePage() {
                             </p>
                           )}
 
+                          {c.replies && c.replies.length > 0 && (
+                            <div className="mt-2 space-y-2 rounded-lg border border-border bg-surface p-3">
+                              <p className="text-xs font-medium text-muted">
+                                Replies ({c.replies.length})
+                              </p>
+                              {c.replies.map((reply) => (
+                                <div
+                                  key={reply.id}
+                                  className="border-l-2 border-emerald-500/50 pl-3 text-xs space-y-0.5"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2 text-muted">
+                                    <span className="font-medium text-foreground">
+                                      {reply.author_display_name}
+                                    </span>
+                                    {reply.published_at && (
+                                      <span>
+                                        {formatKolkataDateTime(
+                                          reply.published_at,
+                                        )}
+                                      </span>
+                                    )}
+                                    <a
+                                      href={`https://www.youtube.com/watch?v=${group.youtube_video_id}&lc=${reply.youtube_reply_id}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="underline underline-offset-2"
+                                    >
+                                      View on YouTube
+                                    </a>
+                                  </div>
+                                  <p className="text-sm text-foreground">
+                                    {reply.text}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
                           {c.last_error && (
                             <p className="text-xs text-red-600 dark:text-red-400">
                               {c.last_error}

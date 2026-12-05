@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -93,6 +93,19 @@ class VideoResponse(BaseModel):
     last_error: str | None
 
 
+class CommentReplyResponse(BaseModel):
+    """Reply received on one of our posted YouTube comments."""
+
+    id: int
+    comment_id: int
+    youtube_reply_id: str
+    author_display_name: str
+    author_channel_id: str | None
+    text: str
+    published_at: datetime | None
+    created_at: datetime
+
+
 class CommentResponse(BaseModel):
     """Comment draft version with scores and review/publish state."""
 
@@ -114,6 +127,7 @@ class CommentResponse(BaseModel):
     posted_at: datetime | None
     youtube_comment_id: str | None
     last_error: str | None
+    replies: list[CommentReplyResponse] = []
 
 
 class CommentGroupResponse(BaseModel):
@@ -154,7 +168,7 @@ class AnalyticsResponse(BaseModel):
 
 
 class SettingsResponse(BaseModel):
-    """Publishing account connection and switch state."""
+    """Publishing account connection, automation, and polling state."""
 
     connected: bool
     posting_channel_id: str | None
@@ -162,12 +176,27 @@ class SettingsResponse(BaseModel):
     publishing_enabled: bool
     daily_publish_limit: int
     daily_used_count: int
+    reply_polling_enabled: bool
+    reply_check_interval_seconds: int
+    publish_delay_seconds: int
+    auto_reply_enabled: bool
+    auto_like_enabled: bool
+    comment_language: str
+    custom_generation_prompt: str | None
+    default_generation_prompt: str
 
 
 class SettingsUpdateRequest(BaseModel):
-    """Toggle publishing on or off."""
+    """Update publishing switch, automation toggles, or polling/delay intervals."""
 
-    publishing_enabled: bool
+    publishing_enabled: bool | None = None
+    reply_polling_enabled: bool | None = None
+    reply_check_interval_seconds: int | None = Field(default=None, ge=60, le=86400)
+    publish_delay_seconds: int | None = Field(default=None, ge=30, le=300)
+    auto_reply_enabled: bool | None = None
+    auto_like_enabled: bool | None = None
+    comment_language: Literal["english", "hindi", "hinglish"] | None = None
+    custom_generation_prompt: str | None = Field(default=None, max_length=4000)
 
 
 class PublishCommentRequest(BaseModel):
@@ -222,6 +251,7 @@ class CommentReportItem(BaseModel):
     posted_at: datetime | None
     youtube_comment_id: str | None
     last_error: str | None
+    replies: list[CommentReplyResponse] = []
 
 
 class CommentReportResponse(BaseModel):
@@ -229,3 +259,10 @@ class CommentReportResponse(BaseModel):
 
     summary: CommentReportSummary
     items: list[CommentReportItem]
+
+
+class CheckRepliesResponse(BaseModel):
+    """Result of syncing replies for posted YouTube comments."""
+
+    checked_comments: int
+    new_replies: int

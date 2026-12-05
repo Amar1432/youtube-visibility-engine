@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Analytics, apiFetch } from "@/lib/api";
+import { AutomationSettingsCard } from "@/components/automation-settings-card";
 import { Button, Card } from "@/components/ui";
 
 const PERIODS: Array<{ value: "day" | "week" | "month"; label: string }> = [
@@ -99,6 +100,8 @@ export default function DashboardPage() {
           </Card>
         ))}
       </div>
+
+      <AutomationSettingsCard />
     </div>
   );
 }

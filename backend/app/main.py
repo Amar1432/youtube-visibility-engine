@@ -3,8 +3,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
-from app.db import check_db_connection, engine
-from app.jobs import start_scheduler, stop_scheduler
+from app.db import async_session_factory, check_db_connection, engine
+from app.jobs import reschedule_reply_checker, start_scheduler, stop_scheduler
 from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
@@ -15,6 +15,7 @@ from app.routes.telegram import router as telegram_router
 from app.routes.videos import router as videos_router
 from app.routes.webhook import router as webhook_router
 from app.schemas import StatusResponse
+from app.services.app_settings import get_or_create_app_settings
 
 
 @asynccontextmanager
@@ -22,6 +23,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Verify database connectivity, start scheduler, and dispose resources on shutdown."""
     await check_db_connection()
     start_scheduler()
+    async with async_session_factory() as session:
+        app_settings = await get_or_create_app_settings(session)
+        await session.commit()
+        reschedule_reply_checker(
+            app_settings.reply_check_interval_seconds,
+            enabled=app_settings.reply_polling_enabled,
+        )
     try:
         yield
     finally:

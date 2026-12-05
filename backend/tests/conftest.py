@@ -47,8 +47,8 @@ async def clean_state() -> AsyncIterator[None]:
     async with async_session_factory() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE oauth_accounts, comments, videos, subscriptions, channels, users "
-                "RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE app_settings, oauth_accounts, comment_replies, comments, videos, "
+                "subscriptions, channels, users RESTART IDENTITY CASCADE"
             )
         )
         await session.commit()

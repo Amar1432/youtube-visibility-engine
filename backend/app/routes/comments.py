@@ -2,18 +2,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, require_admin_write
 from app.config import get_settings
 from app.db import get_db
-from app.models import Comment, OAuthAccount, User, Video
+from app.models import Comment, CommentReply, OAuthAccount, User, Video
 from app.routes.analytics import get_kolkata_period_bounds
 from app.schemas import (
+    CheckRepliesResponse,
     CommentEditRequest,
     CommentGroupResponse,
+    CommentReplyResponse,
     CommentReportItem,
     CommentReportResponse,
     CommentReportSummary,
@@ -22,9 +24,11 @@ from app.schemas import (
     PublishCommentRequest,
     RecoverCommentRequest,
 )
+from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.publishing import count_daily_capacity_used
+from app.services.replies import sync_comment_replies
 
 router = APIRouter(prefix="/comments", tags=["comments"])
 
@@ -40,7 +44,25 @@ _ACTIVE_QUEUE_STATES = (
 _LOCKED_STATES = ("posted", "publishing", "uncertain", "scheduled", "superseded")
 
 
+def _to_reply_response(r: CommentReply) -> CommentReplyResponse:
+    return CommentReplyResponse(
+        id=r.id,
+        comment_id=r.comment_id,
+        youtube_reply_id=r.youtube_reply_id,
+        author_display_name=r.author_display_name,
+        author_channel_id=r.author_channel_id,
+        text=r.text,
+        published_at=r.published_at,
+        created_at=r.created_at,
+    )
+
+
 def _to_comment_response(c: Comment) -> CommentResponse:
+    replies = (
+        [_to_reply_response(r) for r in c.replies]
+        if "replies" not in inspect(c).unloaded
+        else []
+    )
     return CommentResponse(
         id=c.id,
         video_id=c.video_id,
@@ -60,6 +82,7 @@ def _to_comment_response(c: Comment) -> CommentResponse:
         posted_at=c.posted_at,
         youtube_comment_id=c.youtube_comment_id,
         last_error=c.last_error,
+        replies=replies,
     )
 
 
@@ -97,7 +120,10 @@ async def list_comment_groups(
     """List Approval Queue groups newest first with active alternatives sorted by score."""
     video_stmt = (
         select(Video)
-        .options(selectinload(Video.channel), selectinload(Video.comments))
+        .options(
+            selectinload(Video.channel),
+            selectinload(Video.comments).selectinload(Comment.replies),
+        )
         .where(
             Video.comments.any(Comment.state.in_(_ACTIVE_QUEUE_STATES)),
         )
@@ -167,7 +193,10 @@ async def comment_report(
     items_stmt = (
         select(Comment)
         .join(Video, Comment.video_id == Video.id)
-        .options(selectinload(Comment.video).selectinload(Video.channel))
+        .options(
+            selectinload(Comment.video).selectinload(Video.channel),
+            selectinload(Comment.replies),
+        )
         .where(*item_filters)
         .order_by(Comment.created_at.desc(), Comment.id.desc())
         .limit(limit)
@@ -204,10 +233,20 @@ async def comment_report(
             posted_at=c.posted_at,
             youtube_comment_id=c.youtube_comment_id,
             last_error=c.last_error,
+            replies=[_to_reply_response(r) for r in c.replies],
         )
         for c in rows
     ]
     return CommentReportResponse(summary=summary, items=items)
+
+
+@router.post("/check-replies", response_model=CheckRepliesResponse)
+async def check_replies_now(
+    _: Annotated[User, Depends(require_admin_write)],
+) -> CheckRepliesResponse:
+    """Immediately poll YouTube for replies to recently posted comments."""
+    result = await sync_comment_replies(force=True)
+    return CheckRepliesResponse(**result)
 
 
 @router.patch("/{comment_id}", response_model=CommentResponse)
@@ -402,6 +441,7 @@ async def regenerate_comment(
     )
     source_meta = f"{video.title or ''}\n{video.description or ''}"
 
+    app_settings = await get_or_create_app_settings(db)
     try:
         raw = await request_replacement_drafts(
             title=video.title or "",
@@ -409,6 +449,8 @@ async def regenerate_comment(
             description=video.description or "",
             failed_tones=[(comment.tone, ["Admin requested a fresh alternative"])],
             accepted_texts=comparison_texts + [comment.text],
+            comment_language=app_settings.comment_language,
+            custom_prompt=app_settings.custom_generation_prompt,
         )
     except NebiusError as exc:
         raise HTTPException(

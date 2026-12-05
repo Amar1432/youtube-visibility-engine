@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { applyColorScheme } from "@/components/app-shell";
+import { AutomationSettingsCard } from "@/components/automation-settings-card";
 import { apiFetch, PublishingSettings } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 
@@ -159,6 +160,11 @@ export default function SettingsPage() {
           </div>
         )}
       </Card>
+
+      <AutomationSettingsCard
+        initialSettings={settings}
+        onUpdated={(updated) => setSettings(updated)}
+      />
 
       <Card className="p-5 space-y-3">
         <h2 className="font-semibold">Appearance</h2>

@@ -30,6 +30,7 @@ class User(Base):
     )
 
 
+
 class Channel(Base):
     """Monitored public YouTube channel."""
 
@@ -59,6 +60,7 @@ class Channel(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
 
     subscription: Mapped["Subscription | None"] = relationship(
         back_populates="channel",
@@ -111,6 +113,7 @@ class Subscription(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
 
     channel: Mapped[Channel] = relationship(back_populates="subscription")
 
@@ -167,6 +170,7 @@ class Video(Base):
         nullable=False,
     )
 
+
     channel: Mapped[Channel] = relationship(back_populates="videos")
     comments: Mapped[list["Comment"]] = relationship(
         back_populates="video",
@@ -221,7 +225,39 @@ class Comment(Base):
         nullable=False,
     )
 
+
     video: Mapped[Video] = relationship(back_populates="comments")
+    replies: Mapped[list["CommentReply"]] = relationship(
+        back_populates="comment",
+        cascade="all, delete-orphan",
+        order_by="CommentReply.published_at.asc(), CommentReply.id.asc()",
+    )
+
+
+class CommentReply(Base):
+    """Reply received on one of our posted YouTube comments."""
+
+    __tablename__ = "comment_replies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    comment_id: Mapped[int] = mapped_column(
+        ForeignKey("comments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    youtube_reply_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    author_display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    author_channel_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    comment: Mapped[Comment] = relationship(back_populates="replies")
 
 
 class OAuthAccount(Base):
@@ -245,6 +281,40 @@ class OAuthAccount(Base):
         server_default=func.now(),
         nullable=False,
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+
+class AppSettings(Base):
+    """Singleton runtime automation and polling configuration."""
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reply_polling_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    reply_check_interval_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=300, server_default="300"
+    )
+    publish_delay_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
+    auto_reply_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    auto_like_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    comment_language: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="english", server_default="english"
+    )
+    custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

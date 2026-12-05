@@ -1,0 +1,232 @@
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.db import async_session_factory
+from app.models import AppSettings, Channel, Comment, OAuthAccount, Video
+from app.services import draft_generation
+from app.services.oauth import encrypt_token
+from app.setup_admin import ensure_admin_user
+
+
+@pytest.mark.asyncio
+async def test_automation_settings_defaults_and_update(client: AsyncClient) -> None:
+    async with async_session_factory() as session:
+        await ensure_admin_user(session, "admin", "StrongPass123!")
+
+    login = await client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "StrongPass123!"},
+    )
+    assert login.status_code == 200
+    csrf = login.json()["csrf_token"]
+
+    res = await client.get("/api/settings")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["auto_reply_enabled"] is False
+    assert data["auto_like_enabled"] is False
+    assert data["reply_check_interval_seconds"] == 300
+    assert data["publish_delay_seconds"] == 60
+
+    upd = await client.patch(
+        "/api/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "reply_check_interval_seconds": 900,
+            "publish_delay_seconds": 45,
+            "auto_reply_enabled": True,
+            "auto_like_enabled": True,
+        },
+    )
+    assert upd.status_code == 200
+    updated = upd.json()
+    assert updated["reply_check_interval_seconds"] == 900
+    assert updated["publish_delay_seconds"] == 45
+    assert updated["auto_reply_enabled"] is True
+    assert updated["auto_like_enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_picks_most_relevant_and_auto_likes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    async with async_session_factory() as session:
+        session.add(
+            AppSettings(
+                reply_check_interval_seconds=300,
+                publish_delay_seconds=45,
+                auto_reply_enabled=True,
+                auto_like_enabled=True,
+            )
+        )
+        session.add(
+            OAuthAccount(
+                posting_channel_id="UC_OUR_AUTO",
+                posting_channel_name="Our Auto Channel",
+                encrypted_access_token=encrypt_token("tok"),
+                encrypted_refresh_token=encrypt_token("ref"),
+                token_expires_at=now.replace(year=now.year + 1),
+                publishing_enabled=True,
+            )
+        )
+        ch = Channel(
+            youtube_channel_id="UC_AUTO_SRC",
+            resolved_name="Source Channel",
+            display_name="Source Channel",
+        )
+        session.add(ch)
+        await session.flush()
+
+        video = Video(
+            channel_id=ch.id,
+            youtube_video_id="vid_auto_1",
+            title="Kubernetes Autoscaling Deep Dive",
+            description="Detailed walkthrough of HPA and KEDA.",
+            processing_state="eligible",
+            detected_at=now,
+        )
+        session.add(video)
+        await session.commit()
+        video_id = video.id
+
+    monkeypatch.setattr(
+        draft_generation,
+        "generate_initial_drafts",
+        AsyncMock(
+            return_value={
+                "context": {
+                    "topic": "Kubernetes autoscaling",
+                    "content_style": "Technical tutorial",
+                    "key_points": ["HPA", "KEDA"],
+                },
+                "comments": [
+                    {
+                        "type": "insightful",
+                        "text": (
+                            "Pairing HPA for baseline CPU targets with KEDA for queue depth "
+                            "keeps cluster scaling predictable under burst traffic."
+                        ),
+                        "relevance": 82,
+                        "originality": 95,
+                        "engagement": 95,
+                        "naturalness": 95,
+                    },
+                    {
+                        "type": "curious",
+                        "text": (
+                            "Have you tested how KEDA cooldown periods interact with HPA "
+                            "stabilization windows during sudden traffic spikes?"
+                        ),
+                        "relevance": 97,
+                        "originality": 80,
+                        "engagement": 80,
+                        "naturalness": 85,
+                    },
+                ],
+            }
+        ),
+    )
+    mock_rate = AsyncMock()
+    monkeypatch.setattr(draft_generation, "rate_video", mock_rate)
+    monkeypatch.setattr(draft_generation, "send_drafts_alert", AsyncMock(return_value=True))
+
+    async with async_session_factory() as session:
+        await draft_generation.generate_drafts_for_video(session, video_id)
+
+    assert mock_rate.await_count == 1
+    assert mock_rate.await_args.args[1] == "vid_auto_1"
+
+    async with async_session_factory() as session:
+        comments = (
+            await session.execute(
+                select(Comment).where(Comment.video_id == video_id).order_by(Comment.id.asc())
+            )
+        ).scalars().all()
+        assert len(comments) == 2
+        scheduled = [c for c in comments if c.state == "scheduled"]
+        pending = [c for c in comments if c.state == "pending_review"]
+        assert len(scheduled) == 1
+        assert len(pending) == 1
+        assert scheduled[0].tone == "curious"
+        assert scheduled[0].relevance_score == 97
+        assert scheduled[0].due_at is not None
+
+
+@pytest.mark.asyncio
+async def test_language_prompt_and_polling_toggle(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import replies as replies_service
+    from app.services.comment_checks import check_draft_text, normalize_text
+    from app.services.nebius import DEFAULT_SYSTEM_PROMPT, build_system_prompt
+
+    async with async_session_factory() as session:
+        await ensure_admin_user(session, "admin", "StrongPass123!")
+
+    login = await client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "StrongPass123!"},
+    )
+    assert login.status_code == 200
+    csrf = login.json()["csrf_token"]
+
+    res = await client.get("/api/settings")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["reply_polling_enabled"] is True
+    assert data["comment_language"] == "english"
+    assert data["custom_generation_prompt"] is None
+    assert data["default_generation_prompt"] == DEFAULT_SYSTEM_PROMPT
+
+    upd = await client.patch(
+        "/api/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "reply_polling_enabled": False,
+            "comment_language": "hinglish",
+            "custom_generation_prompt": "Custom prompt for Indian tech viewers.",
+        },
+    )
+    assert upd.status_code == 200
+    updated = upd.json()
+    assert updated["reply_polling_enabled"] is False
+    assert updated["comment_language"] == "hinglish"
+    assert updated["custom_generation_prompt"] == "Custom prompt for Indian tech viewers."
+
+    # Build prompt includes custom prompt + Hinglish instruction
+    built = build_system_prompt(
+        comment_language=updated["comment_language"],
+        custom_prompt=updated["custom_generation_prompt"],
+    )
+    assert "Custom prompt for Indian tech viewers." in built
+    assert "Hinglish" in built
+
+    # Clear custom prompt back to None
+    reset_res = await client.patch(
+        "/api/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={"custom_generation_prompt": ""},
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["custom_generation_prompt"] is None
+
+    # Hindi Devanagari normalization & checks work without stripping Devanagari to empty
+    hindi_text = (
+        "यह आर्किटेक्चर वास्तव में बहुत उपयोगी है क्या आपने इसे उच्च ट्रैफ़िक पर "
+        "भी टेस्ट किया है और लेटेंसी कैसी रही"
+    )
+    assert normalize_text(hindi_text) != ""
+    assert check_draft_text(hindi_text, existing_texts=[]) == []
+
+    # Disabled polling skips scheduled sync_comment_replies()
+    mock_fetch = AsyncMock()
+    monkeypatch.setattr(replies_service, "fetch_comment_replies", mock_fetch)
+    skipped = await replies_service.sync_comment_replies()
+    assert skipped == {"checked_comments": 0, "new_replies": 0}
+    assert mock_fetch.await_count == 0

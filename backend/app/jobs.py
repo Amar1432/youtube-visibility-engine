@@ -11,6 +11,7 @@ from app.db import async_session_factory
 from app.models import Channel, Subscription, Video
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
+from app.services.replies import sync_comment_replies
 from app.services.websub import WebSubError, generate_hub_secret, request_hub_subscription
 from app.services.youtube import (
     YouTubeAPIError,
@@ -395,7 +396,35 @@ def start_scheduler() -> None:
         max_instances=1,
         coalesce=True,
     )
+    scheduler.add_job(
+        sync_comment_replies,
+        trigger="interval",
+        seconds=settings.reply_check_interval_seconds,
+        next_run_time=now + timedelta(seconds=15),
+        id="sync_comment_replies",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.start()
+
+
+def reschedule_reply_checker(interval_seconds: int, *, enabled: bool = True) -> None:
+    """Update the reply polling interval and pause/resume state on APScheduler."""
+    if not scheduler.running:
+        return
+    job = scheduler.get_job("sync_comment_replies")
+    if job is None:
+        return
+    scheduler.reschedule_job(
+        "sync_comment_replies",
+        trigger="interval",
+        seconds=max(60, min(86400, interval_seconds)),
+    )
+    if enabled:
+        job.resume()
+    else:
+        job.pause()
 
 
 def stop_scheduler() -> None:

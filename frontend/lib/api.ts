@@ -28,6 +28,14 @@ export interface PublishingSettings {
   publishing_enabled: boolean;
   daily_publish_limit: number;
   daily_used_count: number;
+  reply_polling_enabled: boolean;
+  reply_check_interval_seconds: number;
+  publish_delay_seconds: number;
+  auto_reply_enabled: boolean;
+  auto_like_enabled: boolean;
+  comment_language: "english" | "hindi" | "hinglish";
+  custom_generation_prompt: string | null;
+  default_generation_prompt: string;
 }
 
 export interface Subscription {
@@ -69,6 +77,17 @@ export interface VideoItem {
   last_error: string | null;
 }
 
+export interface CommentReplyItem {
+  id: number;
+  comment_id: number;
+  youtube_reply_id: string;
+  author_display_name: string;
+  author_channel_id: string | null;
+  text: string;
+  published_at: string | null;
+  created_at: string;
+}
+
 export interface CommentItem {
   id: number;
   video_id: number;
@@ -88,6 +107,7 @@ export interface CommentItem {
   posted_at: string | null;
   youtube_comment_id: string | null;
   last_error: string | null;
+  replies?: CommentReplyItem[];
 }
 
 export interface CommentGroup {
@@ -140,6 +160,7 @@ export interface CommentReportItem {
   posted_at: string | null;
   youtube_comment_id: string | null;
   last_error: string | null;
+  replies?: CommentReplyItem[];
 }
 
 export interface CommentReportResponse {

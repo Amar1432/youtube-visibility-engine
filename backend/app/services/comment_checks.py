@@ -19,7 +19,7 @@ _EMOJI_RE = re.compile(
     "\u2700-\u27bf"
     "]"
 )
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9\u0900-\u097f\s]+")
 
 _GENERIC_PRAISE_PHRASES = (
     "great video",
