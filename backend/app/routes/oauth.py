@@ -6,7 +6,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin_write
+from app.auth import WorkspaceRead, WorkspaceWrite, get_authenticated_user
 from app.config import get_settings
 from app.db import get_db
 from app.models import Comment, OAuthAccount, User
@@ -30,9 +30,12 @@ _OAUTH_STATE_COOKIE = "yve_oauth_state"
 
 @router.get("/start")
 async def oauth_start(
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(get_authenticated_user)],
+    workspace_id: WorkspaceRead,
 ) -> RedirectResponse:
     """Start Google OAuth flow with youtube.force-ssl scope and state cookie."""
+    if workspace_id is not None:
+        raise HTTPException(status_code=409, detail="Workspace publishing is unavailable")
     try:
         state = create_oauth_state(user.id)
         auth_url = build_google_auth_url(state)
@@ -56,13 +59,16 @@ async def oauth_start(
 @router.get("/callback")
 async def oauth_callback(
     request: Request,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(get_authenticated_user)],
+    workspace_id: WorkspaceRead,
     db: Annotated[AsyncSession, Depends(get_db)],
     code: Annotated[str | None, Query()] = None,
     state: Annotated[str | None, Query()] = None,
     error: Annotated[str | None, Query()] = None,
 ) -> RedirectResponse:
     """Validate OAuth state, exchange code, and store encrypted publishing credentials."""
+    if workspace_id is not None:
+        raise HTTPException(status_code=409, detail="Workspace publishing is unavailable")
     if error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -90,7 +96,11 @@ async def oauth_callback(
     except OAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    existing = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+    existing = (
+        await db.execute(
+            select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+        )
+    ).scalar_one_or_none()
     if existing is None:
         account = OAuthAccount(
             posting_channel_id=channel_id,
@@ -113,7 +123,7 @@ async def oauth_callback(
             existing.publishing_enabled = False
             await db.execute(
                 update(Comment)
-                .where(Comment.state == "scheduled")
+                .where(Comment.workspace_id == workspace_id, Comment.state == "scheduled")
                 .values(
                     state="approved",
                     due_at=None,
@@ -139,11 +149,15 @@ async def oauth_callback(
 
 @router.delete("", response_model=StatusResponse)
 async def disconnect_oauth(
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StatusResponse:
     """Revoke token, clear stored credentials, and cancel any scheduled posts."""
-    account = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+    account = (
+        await db.execute(
+            select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+        )
+    ).scalar_one_or_none()
 
     if account is not None:
         token_to_revoke: str | None = None
@@ -162,7 +176,7 @@ async def disconnect_oauth(
 
     await db.execute(
         update(Comment)
-        .where(Comment.state == "scheduled")
+        .where(Comment.workspace_id == workspace_id, Comment.state == "scheduled")
         .values(
             state="approved",
             due_at=None,

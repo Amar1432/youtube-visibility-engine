@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.auth import legacy_owner_migrated
 from app.db import async_session_factory
 from app.models import Comment, CommentReply, Video
 from app.services.app_settings import get_or_create_app_settings
@@ -13,20 +14,25 @@ from app.services.youtube import YouTubeAPIError, fetch_comment_replies
 logger = logging.getLogger(__name__)
 
 
-async def sync_comment_replies(*, force: bool = False) -> dict[str, int]:
+async def sync_comment_replies(
+    *, force: bool = False, workspace_id: int | None = None
+) -> dict[str, int]:
     """Poll YouTube for replies to recently posted comments and notify on new ones."""
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=30)
 
     async with async_session_factory() as session:
         if not force:
-            app_settings = await get_or_create_app_settings(session)
+            if workspace_id is None and await legacy_owner_migrated(session):
+                return {"checked_comments": 0, "new_replies": 0}
+            app_settings = await get_or_create_app_settings(session, workspace_id)
             if not app_settings.reply_polling_enabled:
                 return {"checked_comments": 0, "new_replies": 0}
         stmt = (
             select(Comment)
             .options(selectinload(Comment.video).selectinload(Video.channel))
             .where(
+                Comment.workspace_id == workspace_id,
                 Comment.state == "posted",
                 Comment.youtube_comment_id.is_not(None),
                 (Comment.posted_at >= cutoff)
@@ -51,9 +57,7 @@ async def sync_comment_replies(*, force: bool = False) -> dict[str, int]:
             return {"checked_comments": len(by_yt_id), "new_replies": 0}
 
         all_reply_ids = [
-            info.youtube_reply_id
-            for reply_list in fetched.values()
-            for info in reply_list
+            info.youtube_reply_id for reply_list in fetched.values() for info in reply_list
         ]
         if not all_reply_ids:
             return {"checked_comments": len(by_yt_id), "new_replies": 0}
@@ -99,7 +103,7 @@ async def sync_comment_replies(*, force: bool = False) -> dict[str, int]:
                 and comment.posting_channel_id
                 and reply_row.author_channel_id == comment.posting_channel_id
             )
-            if is_self_reply:
+            if is_self_reply or workspace_id is not None:
                 continue
             sent = await send_reply_alert(
                 channel_name=comment.video.channel.display_name,

@@ -6,6 +6,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
+from app.auth import legacy_owner_migrated
 from app.config import get_settings
 from app.db import async_session_factory
 from app.models import AccountLink, Channel, Subscription, Video
@@ -65,8 +66,7 @@ async def check_subscription_renewals() -> None:
             .where(
                 Channel.is_active.is_(True),
                 Subscription.status.in_(["active", "expired", "failed"]),
-                (Subscription.next_renewal_at.is_(None))
-                | (Subscription.next_renewal_at <= now),
+                (Subscription.next_renewal_at.is_(None)) | (Subscription.next_renewal_at <= now),
             )
         )
         due_subs = result.scalars().all()
@@ -265,6 +265,10 @@ async def process_pending_videos() -> int:
 
     processed = 0
     async with _video_worker_lock:
+        async with async_session_factory() as session:
+            if await legacy_owner_migrated(session):
+                return 0
+
         while True:
             video_id = await _claim_next_video_id()
             if video_id is None:
@@ -299,21 +303,26 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
         # 1. Refresh or scrub stored YouTube metadata older than 30 days (policy compliance),
         #    while preserving local review history (comments, approvals, posted IDs).
         stale_videos = (
-            await session.execute(
-                select(Video)
-                .options(selectinload(Video.channel))
-                .where(
-                    Video.updated_at < yt_cutoff,
-                    (Video.title.is_not(None)) | (Video.description.is_not(None)),
+            (
+                await session.execute(
+                    select(Video)
+                    .options(selectinload(Video.channel))
+                    .where(
+                        Video.updated_at < yt_cutoff,
+                        (Video.title.is_not(None)) | (Video.description.is_not(None)),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         refreshed = 0
         scrubbed = 0
         for video in stale_videos:
-            should_refresh = (
-                video.channel.is_active and video.processing_state in ("ready", "eligible")
+            should_refresh = video.channel.is_active and video.processing_state in (
+                "ready",
+                "eligible",
             )
             if should_refresh:
                 try:

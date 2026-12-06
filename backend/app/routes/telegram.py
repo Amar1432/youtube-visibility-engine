@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import legacy_owner_migrated
 from app.config import get_settings
 from app.db import get_db
 from app.models import Comment, OAuthAccount, Video
@@ -37,7 +38,9 @@ def _extract_video_id(text: str) -> str | None:
 
 
 async def _like_youtube_video(db: AsyncSession, youtube_video_id: str) -> str:
-    account = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+    account = (
+        await db.execute(select(OAuthAccount).where(OAuthAccount.workspace_id.is_(None)).limit(1))
+    ).scalar_one_or_none()
     if account is None:
         return "Connect a YouTube publishing account in Settings first."
     try:
@@ -68,6 +71,7 @@ async def _create_and_schedule_custom_comment(
     await db.execute(
         update(Comment)
         .where(
+            Comment.workspace_id.is_(None),
             Comment.video_id == video.id,
             Comment.state == "approved",
         )
@@ -176,6 +180,9 @@ async def telegram_webhook(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid Telegram webhook secret",
         )
+
+    if await legacy_owner_migrated(db):
+        raise HTTPException(status_code=404, detail="Telegram webhook is not configured")
 
     payload = await request.json()
     if not isinstance(payload, dict):

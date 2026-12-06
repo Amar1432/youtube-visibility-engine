@@ -90,7 +90,11 @@ async def generate_drafts_for_video(session: AsyncSession, video_id: int) -> Non
     existing_initial_count = await session.scalar(
         select(func.count())
         .select_from(Comment)
-        .where(Comment.video_id == video.id, Comment.is_initial.is_(True))
+        .where(
+            Comment.workspace_id.is_(None),
+            Comment.video_id == video.id,
+            Comment.is_initial.is_(True),
+        )
     )
     if existing_initial_count and existing_initial_count > 0:
         video.processing_state = "ready"
@@ -103,6 +107,7 @@ async def generate_drafts_for_video(session: AsyncSession, video_id: int) -> Non
         (
             await session.execute(
                 select(Comment.text)
+                .where(Comment.workspace_id.is_(None))
                 .order_by(Comment.created_at.desc(), Comment.id.desc())
                 .limit(settings.recent_comments_comparison_limit)
             )
@@ -258,7 +263,11 @@ async def generate_drafts_for_video(session: AsyncSession, video_id: int) -> Non
     if saved_comments:
         app_settings = await get_or_create_app_settings(session)
         if app_settings.auto_like_enabled or app_settings.auto_reply_enabled:
-            account = (await session.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+            account = (
+                await session.execute(
+                    select(OAuthAccount).where(OAuthAccount.workspace_id.is_(None)).limit(1)
+                )
+            ).scalar_one_or_none()
             if account is not None and account.publishing_enabled:
                 if app_settings.auto_like_enabled:
                     try:

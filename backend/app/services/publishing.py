@@ -19,6 +19,8 @@ async def count_daily_capacity_used(
     posting_channel_id: str,
     now_utc: datetime | None = None,
     exclude_comment_id: int | None = None,
+    *,
+    workspace_id: int | None = None,
 ) -> int:
     """Count posted + reserved/in-flight comments for a posting account on the Kolkata day."""
     start_utc, end_utc = get_kolkata_period_bounds("day", now_utc)
@@ -26,6 +28,7 @@ async def count_daily_capacity_used(
         select(func.count())
         .select_from(Comment)
         .where(
+            Comment.workspace_id == workspace_id,
             Comment.posting_channel_id == posting_channel_id,
             Comment.state.in_(_CAPACITY_STATES),
             or_(
@@ -63,7 +66,7 @@ async def recover_interrupted_in_flight(session: AsyncSession) -> None:
     """Mark any in-flight 'publishing' comments from a prior process as 'uncertain'."""
     await session.execute(
         update(Comment)
-        .where(Comment.state == "publishing")
+        .where(Comment.workspace_id.is_(None), Comment.state == "publishing")
         .values(
             state="uncertain",
             last_error="Dispatch interrupted by worker restart; verify on YouTube before retrying",
@@ -82,6 +85,7 @@ async def dispatch_due_comments(session: AsyncSession) -> int:
         stmt = (
             select(Comment)
             .where(
+                Comment.workspace_id.is_(None),
                 Comment.state == "scheduled",
                 Comment.due_at.is_not(None),
                 Comment.due_at <= now,
@@ -106,7 +110,12 @@ async def dispatch_due_comments(session: AsyncSession) -> int:
         ).scalar_one()
 
         account = (
-            await session.execute(select(OAuthAccount).limit(1).with_for_update())
+            await session.execute(
+                select(OAuthAccount)
+                .where(OAuthAccount.workspace_id.is_(None))
+                .limit(1)
+                .with_for_update()
+            )
         ).scalar_one_or_none()
 
         # Recheck 1: OAuth account, switch, and identity match
@@ -147,6 +156,7 @@ async def dispatch_due_comments(session: AsyncSession) -> int:
         conflict = (
             await session.execute(
                 select(Comment.id).where(
+                    Comment.workspace_id.is_(None),
                     Comment.video_id == video.id,
                     Comment.id != comment.id,
                     Comment.state.in_(("publishing", "uncertain")),
@@ -167,10 +177,13 @@ async def dispatch_due_comments(session: AsyncSession) -> int:
             other_texts = list(
                 (
                     await session.execute(
-                        select(Comment.text).where(
+                        select(Comment.text)
+                        .where(
+                            Comment.workspace_id.is_(None),
                             Comment.video_id != video.id,
                             Comment.state.in_(("posted", "approved")),
-                        ).limit(settings.recent_comments_comparison_limit)
+                        )
+                        .limit(settings.recent_comments_comparison_limit)
                     )
                 ).scalars()
             )

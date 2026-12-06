@@ -1,6 +1,6 @@
 # Implementation Plan
 
-The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S2.1 is complete. The next task is S2.2, workspace-scoped API access. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
+The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S2.2 is complete. The next task is S2.3, the signup and onboarding screens. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
 
 ## Private MVP deployment progress
 

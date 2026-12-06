@@ -64,7 +64,8 @@ async def test_registration_verification_is_single_use_and_workspace_is_empty(
         await client.post(f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD})
     ).status_code == 200
     assert (await client.get(f"{AUTH}/me")).status_code == 200
-    assert (await client.get("/api/channels")).status_code == 403
+    channels = await client.get("/api/channels")
+    assert channels.status_code == 200 and channels.json() == []
 
 
 async def test_delivery_failure_can_retry_and_expired_link_is_rejected(client, email_delivery):

@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin_write
+from app.auth import WorkspaceRead, WorkspaceWrite
 from app.config import get_settings
 from app.db import get_db
 from app.jobs import reschedule_reply_checker
-from app.models import OAuthAccount, User
+from app.models import OAuthAccount
 from app.schemas import SettingsResponse, SettingsUpdateRequest
 from app.services.app_settings import get_or_create_app_settings
 from app.services.nebius import DEFAULT_SYSTEM_PROMPT
@@ -17,10 +17,12 @@ from app.services.publishing import count_daily_capacity_used
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 
-async def _build_settings_response(db: AsyncSession) -> SettingsResponse:
+async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -> SettingsResponse:
     settings = get_settings()
-    app_settings = await get_or_create_app_settings(db)
-    account = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+    app_settings = await get_or_create_app_settings(db, workspace_id)
+    account = await db.scalar(
+        select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+    )
     if account is None:
         return SettingsResponse(
             connected=False,
@@ -39,7 +41,9 @@ async def _build_settings_response(db: AsyncSession) -> SettingsResponse:
             default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
         )
 
-    used = await count_daily_capacity_used(db, account.posting_channel_id)
+    used = await count_daily_capacity_used(
+        db, account.posting_channel_id, workspace_id=workspace_id
+    )
     return SettingsResponse(
         connected=True,
         posting_channel_id=account.posting_channel_id,
@@ -60,11 +64,11 @@ async def _build_settings_response(db: AsyncSession) -> SettingsResponse:
 
 @router.get("", response_model=SettingsResponse)
 async def get_settings_state(
-    _: Annotated[User, Depends(get_current_user)],
+    workspace_id: WorkspaceRead,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettingsResponse:
     """Return connected publishing channel, switch state, automation, and polling settings."""
-    resp = await _build_settings_response(db)
+    resp = await _build_settings_response(db, workspace_id)
     await db.commit()
     return resp
 
@@ -72,14 +76,20 @@ async def get_settings_state(
 @router.patch("", response_model=SettingsResponse)
 async def update_settings_state(
     payload: SettingsUpdateRequest,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettingsResponse:
     """Update publishing switch, automation toggles, or polling/delay intervals."""
-    app_settings = await get_or_create_app_settings(db)
+    if workspace_id is not None and (
+        payload.publishing_enabled or payload.auto_reply_enabled or payload.auto_like_enabled
+    ):
+        raise HTTPException(status_code=409, detail="This setting is unavailable")
+    app_settings = await get_or_create_app_settings(db, workspace_id)
 
     if payload.publishing_enabled is not None:
-        account = (await db.execute(select(OAuthAccount).limit(1))).scalar_one_or_none()
+        account = await db.scalar(
+            select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+        )
         if account is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -104,7 +114,7 @@ async def update_settings_state(
         app_settings.custom_generation_prompt = cleaned_prompt or None
 
     await db.commit()
-    if (
+    if workspace_id is None and (
         payload.reply_check_interval_seconds is not None
         or payload.reply_polling_enabled is not None
     ):
@@ -113,4 +123,4 @@ async def update_settings_state(
             enabled=app_settings.reply_polling_enabled,
         )
 
-    return await _build_settings_response(db)
+    return await _build_settings_response(db, workspace_id)

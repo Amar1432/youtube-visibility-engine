@@ -2,14 +2,22 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, inspect, select, update
+from sqlalchemy import and_, func, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth import get_current_user, require_admin_write
+from app.auth import WorkspaceRead, WorkspaceWrite
 from app.config import get_settings
 from app.db import get_db
-from app.models import Comment, CommentReply, OAuthAccount, User, Video
+from app.models import (
+    Channel,
+    Comment,
+    CommentReply,
+    OAuthAccount,
+    Video,
+    WorkspaceFollow,
+    WorkspaceVideo,
+)
 from app.routes.analytics import get_kolkata_period_bounds
 from app.schemas import (
     CheckRepliesResponse,
@@ -29,6 +37,7 @@ from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.publishing import count_daily_capacity_used
 from app.services.replies import sync_comment_replies
+from app.services.workspace_videos import lock_video_state, select_video_rows
 
 router = APIRouter(prefix="/comments", tags=["comments"])
 
@@ -59,9 +68,7 @@ def _to_reply_response(r: CommentReply) -> CommentReplyResponse:
 
 def _to_comment_response(c: Comment) -> CommentResponse:
     replies = (
-        [_to_reply_response(r) for r in c.replies]
-        if "replies" not in inspect(c).unloaded
-        else []
+        [_to_reply_response(r) for r in c.replies] if "replies" not in inspect(c).unloaded else []
     )
     return CommentResponse(
         id=c.id,
@@ -90,9 +97,12 @@ async def _get_comparison_texts(
     db: AsyncSession,
     video_id: int,
     exclude_comment_id: int | None = None,
+    *,
+    workspace_id: int | None,
 ) -> list[str]:
     settings = get_settings()
     sibling_stmt = select(Comment.text).where(
+        Comment.workspace_id == workspace_id,
         Comment.video_id == video_id,
         Comment.state.in_(("pending_review", "approved", "scheduled", "publishing", "posted")),
     )
@@ -102,7 +112,7 @@ async def _get_comparison_texts(
 
     recent_stmt = (
         select(Comment.text)
-        .where(Comment.video_id != video_id)
+        .where(Comment.workspace_id == workspace_id, Comment.video_id != video_id)
         .order_by(Comment.created_at.desc(), Comment.id.desc())
         .limit(settings.recent_comments_comparison_limit)
     )
@@ -112,30 +122,28 @@ async def _get_comparison_texts(
 
 @router.get("", response_model=list[CommentGroupResponse])
 async def list_comment_groups(
-    _: Annotated[User, Depends(get_current_user)],
+    workspace_id: WorkspaceRead,
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[CommentGroupResponse]:
     """List Approval Queue groups newest first with active alternatives sorted by score."""
-    video_stmt = (
-        select(Video)
-        .options(
-            selectinload(Video.channel),
-            selectinload(Video.comments).selectinload(Comment.replies),
-        )
-        .where(
-            Video.comments.any(Comment.state.in_(_ACTIVE_QUEUE_STATES)),
-        )
-        .order_by(Video.detected_at.desc(), Video.id.desc())
+    comment_filter = and_(
+        Comment.workspace_id == workspace_id, Comment.state.in_(_ACTIVE_QUEUE_STATES)
+    )
+    state_model = Video if workspace_id is None else WorkspaceVideo
+    rows = await db.execute(
+        select_video_rows(workspace_id)
+        .options(selectinload(Video.comments.and_(comment_filter)).selectinload(Comment.replies))
+        .where(Video.comments.any(comment_filter))
+        .order_by(state_model.detected_at.desc(), Video.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    videos = (await db.execute(video_stmt)).scalars().all()
 
     groups: list[CommentGroupResponse] = []
-    for v in videos:
-        active_comments = [c for c in v.comments if c.state in _ACTIVE_QUEUE_STATES]
+    for v, work, label in rows:
+        active_comments = list(v.comments)
         active_comments.sort(key=lambda c: (-c.rank_score, c.id))
         groups.append(
             CommentGroupResponse(
@@ -146,13 +154,13 @@ async def list_comment_groups(
                 description=v.description,
                 channel_id=v.channel_id,
                 youtube_channel_id=v.channel.youtube_channel_id,
-                channel_name=v.channel.display_name,
+                channel_name=label,
                 published_at=v.published_at,
                 view_count=v.view_count,
-                detected_at=v.detected_at,
-                ready_at=v.ready_at,
-                processing_state=v.processing_state,
-                context_json=v.context_json,
+                detected_at=work.detected_at,
+                ready_at=work.ready_at,
+                processing_state=work.processing_state,
+                context_json=work.context_json,
                 comments=[_to_comment_response(c) for c in active_comments],
             )
         )
@@ -161,7 +169,7 @@ async def list_comment_groups(
 
 @router.get("/report", response_model=CommentReportResponse)
 async def comment_report(
-    _: Annotated[User, Depends(get_current_user)],
+    workspace_id: WorkspaceRead,
     db: Annotated[AsyncSession, Depends(get_db)],
     channel_id: Annotated[int | None, Query(ge=1)] = None,
     state: Annotated[str | None, Query(max_length=32)] = None,
@@ -170,7 +178,7 @@ async def comment_report(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CommentReportResponse:
     """Return comment history and summary counts filtered by channel, state, and Kolkata period."""
-    base_filters = []
+    base_filters = [Comment.workspace_id == workspace_id]
     if channel_id is not None:
         base_filters.append(Video.channel_id == channel_id)
     if period != "all":
@@ -190,19 +198,29 @@ async def comment_report(
     if state:
         item_filters.append(Comment.state == state)
 
-    items_stmt = (
-        select(Comment)
-        .join(Video, Comment.video_id == Video.id)
-        .options(
-            selectinload(Comment.video).selectinload(Video.channel),
-            selectinload(Comment.replies),
+    if workspace_id is None:
+        channel_names = (
+            select(Comment, Channel.display_name).join(Comment.video).join(Video.channel)
         )
+    else:
+        channel_names = (
+            select(Comment, WorkspaceFollow.display_name)
+            .join(Comment.video)
+            .join(
+                WorkspaceFollow,
+                and_(
+                    WorkspaceFollow.channel_id == Video.channel_id,
+                    WorkspaceFollow.workspace_id == workspace_id,
+                ),
+            )
+        )
+    rows = await db.execute(
+        channel_names.options(selectinload(Comment.video), selectinload(Comment.replies))
         .where(*item_filters)
         .order_by(Comment.created_at.desc(), Comment.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    rows = (await db.execute(items_stmt)).scalars().all()
 
     summary = CommentReportSummary(
         total=sum(state_counts.values()),
@@ -223,7 +241,7 @@ async def comment_report(
             video_title=c.video.title,
             video_url=f"https://www.youtube.com/watch?v={c.video.youtube_video_id}",
             channel_id=c.video.channel_id,
-            channel_name=c.video.channel.display_name,
+            channel_name=label,
             tone=c.tone,
             text=c.text,
             rank_score=c.rank_score,
@@ -235,35 +253,53 @@ async def comment_report(
             last_error=c.last_error,
             replies=[_to_reply_response(r) for r in c.replies],
         )
-        for c in rows
+        for c, label in rows
     ]
     return CommentReportResponse(summary=summary, items=items)
 
 
 @router.post("/check-replies", response_model=CheckRepliesResponse)
 async def check_replies_now(
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
 ) -> CheckRepliesResponse:
     """Immediately poll YouTube for replies to recently posted comments."""
-    result = await sync_comment_replies(force=True)
+    result = await sync_comment_replies(force=True, workspace_id=workspace_id)
     return CheckRepliesResponse(**result)
+
+
+async def _get_owned_comment(
+    db: AsyncSession, comment_id: int, workspace_id: int | None
+) -> Comment:
+    comment = await db.scalar(
+        select(Comment)
+        .options(selectinload(Comment.video).selectinload(Video.channel))
+        .where(Comment.id == comment_id, Comment.workspace_id == workspace_id)
+    )
+    if comment is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    return comment
+
+
+async def _lock_comment_video(
+    db: AsyncSession, comment_id: int, workspace_id: int | None
+) -> tuple[Comment, Video | WorkspaceVideo]:
+    comment = await _get_owned_comment(db, comment_id, workspace_id)
+    state = await lock_video_state(db, comment.video_id, workspace_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+    await db.refresh(comment)
+    return comment, state
 
 
 @router.patch("/{comment_id}", response_model=CommentResponse)
 async def edit_comment(
     comment_id: int,
     payload: CommentEditRequest,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Save revised text as a new pending_review version, clearing prior approval."""
-    comment = (
-        await db.execute(
-            select(Comment).options(selectinload(Comment.video)).where(Comment.id == comment_id)
-        )
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
     if comment.state in _LOCKED_STATES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -272,7 +308,7 @@ async def edit_comment(
 
     new_text = " ".join(payload.text.split())
     comparison_texts = await _get_comparison_texts(
-        db, comment.video_id, exclude_comment_id=comment.id
+        db, comment.video_id, exclude_comment_id=comment.id, workspace_id=workspace_id
     )
     source_meta = f"{comment.video.title or ''}\n{comment.video.description or ''}"
     reasons = check_draft_text(
@@ -288,6 +324,7 @@ async def edit_comment(
 
     comment.state = "superseded"
     revised = Comment(
+        workspace_id=workspace_id,
         video_id=comment.video_id,
         tone=comment.tone,
         text=new_text,
@@ -306,17 +343,11 @@ async def edit_comment(
     return _to_comment_response(revised)
 
 
-async def perform_approve_comment(db: AsyncSession, comment_id: int) -> Comment:
+async def perform_approve_comment(
+    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None
+) -> Comment:
     """Approve one comment version for its video, clearing any other unposted approval."""
-    comment = (
-        await db.execute(
-            select(Comment).options(selectinload(Comment.video)).where(Comment.id == comment_id)
-        )
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
+    comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state == "approved":
         return comment
@@ -327,7 +358,7 @@ async def perform_approve_comment(db: AsyncSession, comment_id: int) -> Comment:
         )
 
     comparison_texts = await _get_comparison_texts(
-        db, comment.video_id, exclude_comment_id=comment.id
+        db, comment.video_id, exclude_comment_id=comment.id, workspace_id=workspace_id
     )
     source_meta = f"{comment.video.title or ''}\n{comment.video.description or ''}"
     reasons = check_draft_text(
@@ -344,6 +375,7 @@ async def perform_approve_comment(db: AsyncSession, comment_id: int) -> Comment:
     await db.execute(
         update(Comment)
         .where(
+            Comment.workspace_id == workspace_id,
             Comment.video_id == comment.video_id,
             Comment.id != comment.id,
             Comment.state == "approved",
@@ -358,15 +390,11 @@ async def perform_approve_comment(db: AsyncSession, comment_id: int) -> Comment:
     return comment
 
 
-async def perform_reject_comment(db: AsyncSession, comment_id: int) -> Comment:
+async def perform_reject_comment(
+    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None
+) -> Comment:
     """Reject a draft alternative; skip the video if no active alternatives remain."""
-    comment = (
-        await db.execute(
-            select(Comment).options(selectinload(Comment.video)).where(Comment.id == comment_id)
-        )
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    comment, work = await _lock_comment_video(db, comment_id, workspace_id)
     if comment.state in _LOCKED_STATES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -379,14 +407,15 @@ async def perform_reject_comment(db: AsyncSession, comment_id: int) -> Comment:
     remaining = (
         await db.execute(
             select(Comment.id).where(
+                Comment.workspace_id == workspace_id,
                 Comment.video_id == comment.video_id,
                 Comment.state.in_(("pending_review", "approved")),
             )
         )
     ).first()
     if remaining is None:
-        comment.video.processing_state = "skipped"
-        comment.video.status_reason = "All draft alternatives rejected"
+        work.processing_state = "skipped"
+        work.status_reason = "All draft alternatives rejected"
 
     await db.commit()
     await db.refresh(comment)
@@ -396,39 +425,35 @@ async def perform_reject_comment(db: AsyncSession, comment_id: int) -> Comment:
 @router.post("/{comment_id}/approve", response_model=CommentResponse)
 async def approve_comment(
     comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Approve one comment version for its video, clearing any other unposted approval."""
-    return _to_comment_response(await perform_approve_comment(db, comment_id))
+    return _to_comment_response(
+        await perform_approve_comment(db, comment_id, workspace_id=workspace_id)
+    )
 
 
 @router.post("/{comment_id}/reject", response_model=CommentResponse)
 async def reject_comment(
     comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Reject a draft alternative; skip the video if no active alternatives remain."""
-    return _to_comment_response(await perform_reject_comment(db, comment_id))
+    return _to_comment_response(
+        await perform_reject_comment(db, comment_id, workspace_id=workspace_id)
+    )
 
 
 @router.post("/{comment_id}/regenerate", response_model=CommentResponse)
 async def regenerate_comment(
     comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Regenerate only the selected tone, retaining the original on failure."""
-    comment = (
-        await db.execute(
-            select(Comment)
-            .options(selectinload(Comment.video).selectinload(Video.channel))
-            .where(Comment.id == comment_id)
-        )
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
     if comment.state in _LOCKED_STATES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -437,15 +462,21 @@ async def regenerate_comment(
 
     video = comment.video
     comparison_texts = await _get_comparison_texts(
-        db, comment.video_id, exclude_comment_id=comment.id
+        db, comment.video_id, exclude_comment_id=comment.id, workspace_id=workspace_id
     )
     source_meta = f"{video.title or ''}\n{video.description or ''}"
 
-    app_settings = await get_or_create_app_settings(db)
+    source = video.channel
+    if workspace_id is not None:
+        follow = await db.get(WorkspaceFollow, (workspace_id, video.channel_id))
+        if follow is None or not follow.is_active:
+            raise HTTPException(status_code=409, detail="Source channel has been removed")
+        source = follow
+    app_settings = await get_or_create_app_settings(db, workspace_id)
     try:
         raw = await request_replacement_drafts(
             title=video.title or "",
-            category=video.channel.category or "",
+            category=source.category or "",
             description=video.description or "",
             failed_tones=[(comment.tone, ["Admin requested a fresh alternative"])],
             accepted_texts=comparison_texts + [comment.text],
@@ -469,8 +500,7 @@ async def regenerate_comment(
         (
             item
             for item in raw_comments
-            if isinstance(item, dict)
-            and str(item.get("type", "")).strip().lower() == comment.tone
+            if isinstance(item, dict) and str(item.get("type", "")).strip().lower() == comment.tone
         ),
         None,
     )
@@ -493,6 +523,7 @@ async def regenerate_comment(
 
     comment.state = "superseded"
     new_comment = Comment(
+        workspace_id=workspace_id,
         video_id=comment.video_id,
         tone=draft.tone,
         text=draft.text,
@@ -515,17 +546,13 @@ async def perform_publish_comment(
     db: AsyncSession,
     comment_id: int,
     delay_seconds: int = 60,
+    *,
+    workspace_id: int | None = None,
 ) -> Comment:
     """Confirm and schedule one approved comment version with a 30-300s delay."""
-    comment = (
-        await db.execute(
-            select(Comment)
-            .options(selectinload(Comment.video).selectinload(Video.channel))
-            .where(Comment.id == comment_id)
-        )
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    comment = await _get_owned_comment(db, comment_id, workspace_id)
+    if workspace_id is not None:
+        raise HTTPException(status_code=409, detail="Workspace publishing is unavailable")
 
     # Lock video and OAuth account rows to serialize capacity & double-click races.
     video = (
@@ -536,8 +563,14 @@ async def perform_publish_comment(
             .with_for_update()
         )
     ).scalar_one()
+    await db.refresh(comment)
     account = (
-        await db.execute(select(OAuthAccount).limit(1).with_for_update())
+        await db.execute(
+            select(OAuthAccount)
+            .where(OAuthAccount.workspace_id.is_(None))
+            .limit(1)
+            .with_for_update()
+        )
     ).scalar_one_or_none()
 
     if account is None:
@@ -564,6 +597,7 @@ async def perform_publish_comment(
     existing_active_post = (
         await db.execute(
             select(Comment.id).where(
+                Comment.workspace_id.is_(None),
                 Comment.video_id == video.id,
                 Comment.state.in_(("scheduled", "publishing", "uncertain")),
             )
@@ -599,30 +633,25 @@ async def perform_publish_comment(
 async def publish_comment(
     comment_id: int,
     payload: PublishCommentRequest,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Confirm and schedule one approved comment version with a 30-300s delay."""
     return _to_comment_response(
-        await perform_publish_comment(db, comment_id, delay_seconds=payload.delay_seconds)
+        await perform_publish_comment(
+            db, comment_id, delay_seconds=payload.delay_seconds, workspace_id=workspace_id
+        )
     )
 
 
 @router.post("/{comment_id}/cancel", response_model=CommentResponse)
 async def cancel_scheduled_comment(
     comment_id: int,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Withdraw a scheduled post before dispatch, returning it to approved."""
-    comment = (
-        await db.execute(select(Comment).where(Comment.id == comment_id))
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
-    await db.refresh(comment)
+    comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state != "scheduled":
         raise HTTPException(
@@ -645,18 +674,11 @@ async def cancel_scheduled_comment(
 async def recover_uncertain_comment(
     comment_id: int,
     payload: RecoverCommentRequest,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Manually resolve an uncertain send after verifying on YouTube."""
-    comment = (
-        await db.execute(select(Comment).where(Comment.id == comment_id))
-    ).scalar_one_or_none()
-    if comment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    await db.execute(select(Video).where(Video.id == comment.video_id).with_for_update())
-    await db.refresh(comment)
+    comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state != "uncertain":
         raise HTTPException(
@@ -694,7 +716,7 @@ async def recover_uncertain_comment(
 @router.post("/custom", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 async def create_custom_comment(
     payload: CustomCommentCreate,
-    _: Annotated[User, Depends(require_admin_write)],
+    workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Save an admin-authored custom comment as approved for a monitored video."""
@@ -705,20 +727,23 @@ async def create_custom_comment(
             detail="Comment text cannot be empty",
         )
 
-    video = (
-        await db.execute(select(Video).where(Video.id == payload.video_id).with_for_update())
-    ).scalar_one_or_none()
+    video = await lock_video_state(db, payload.video_id, workspace_id)
     if video is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
     await db.execute(
         update(Comment)
-        .where(Comment.video_id == video.id, Comment.state == "approved")
+        .where(
+            Comment.workspace_id == workspace_id,
+            Comment.video_id == payload.video_id,
+            Comment.state == "approved",
+        )
         .values(state="pending_review", approved_at=None)
     )
 
     custom_comment = Comment(
-        video_id=video.id,
+        workspace_id=workspace_id,
+        video_id=payload.video_id,
         tone="custom",
         text=clean_text,
         relevance_score=100,

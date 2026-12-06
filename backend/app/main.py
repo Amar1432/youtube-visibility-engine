@@ -6,6 +6,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.auth import legacy_owner_migrated
 from app.db import async_session_factory, check_db_connection, engine
 from app.jobs import reschedule_reply_checker, start_scheduler, stop_scheduler
 from app.routes.accounts import router as accounts_router
@@ -28,12 +29,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await check_db_connection()
     start_scheduler()
     async with async_session_factory() as session:
-        app_settings = await get_or_create_app_settings(session)
-        await session.commit()
-        reschedule_reply_checker(
-            app_settings.reply_check_interval_seconds,
-            enabled=app_settings.reply_polling_enabled,
-        )
+        if not await legacy_owner_migrated(session):
+            app_settings = await get_or_create_app_settings(session)
+            await session.commit()
+            reschedule_reply_checker(
+                app_settings.reply_check_interval_seconds,
+                enabled=app_settings.reply_polling_enabled,
+            )
     try:
         yield
     finally:
