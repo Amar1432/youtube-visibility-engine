@@ -1,6 +1,6 @@
 # Implementation Plan
 
-The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. S6.1–S6.2 code, operator limits and burst checks are complete; next is S6.3–S6.4 release acceptance and live VM verification. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
+The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. S6.1–S6.2 code, operator limits and burst checks are complete, and S6.3–S6.4 local verification and documentation are complete (`REGISTRATION_ENABLED=false`). Remaining release work is blocked on live VM/domain/provider credentials for S6.3 live acceptance before enabling signup in S6.4. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
 
 ## Private MVP deployment progress
 

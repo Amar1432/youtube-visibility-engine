@@ -1,6 +1,6 @@
 # YouTube Visibility Engine
 
-Private admin tool for monitoring public YouTube channels, generating ranked comment drafts, and explicitly publishing one confirmed comment per video.
+Workspace-scoped web app for monitoring public YouTube channels, generating ranked comment drafts, and explicitly publishing one confirmed comment per video and posting identity.
 
 The SaaS delivery plan includes the offline legacy ownership migration and restore rehearsal. [Legacy workspace migration](SAAS_TASKS.md#legacy-ownership-migration-and-rehearsal)
 
@@ -21,9 +21,11 @@ Draft alerts can include **Approve**, **Reject** and a link to the web review qu
 
 Telegram must be able to reach `PUBLIC_BASE_URL` over HTTPS. The app registers a workspace-specific webhook and encrypts the bot token with `TOKEN_ENCRYPTION_KEY`. [Telegram Bot API webhooks](https://core.telegram.org/bots/api#setwebhook)
 
-## Workspace processing limits
+## Workspace & operator limits
 
-`WORKSPACE_FOLLOW_LIMIT` defaults to 20 active channels per workspace. `WORKSPACE_DAILY_GENERATION_LIMIT` defaults to 30 attempts per workspace and resets at midnight in Asia/Kolkata. Initial generation, retries and manual regeneration each use one attempt. An automatic replacement batch is part of its initial attempt.
+- `MAX_ACTIVE_ACCOUNTS` (default `50`) and `MAX_MONITORED_CHANNELS` (default `200`, excluding already-monitored shared channels) bound registration and WebSub leases on the 1 GB target VM.
+- `WORKSPACE_FOLLOW_LIMIT` defaults to 20 active channels per workspace. `WORKSPACE_DAILY_GENERATION_LIMIT` defaults to 30 attempts per workspace (and `GLOBAL_DAILY_GENERATION_LIMIT` defaults to 250 service-wide), resetting at midnight in Asia/Kolkata. Initial generation, retries and manual regeneration each use one attempt. An automatic replacement batch is part of its initial attempt.
+- `DAILY_PUBLISH_LIMIT` defaults to 20 posts/reservations per posting channel per Asia/Kolkata day (`GLOBAL_DAILY_PUBLISH_LIMIT` defaults to 100 service-wide).
 
 `VIDEO_METADATA_BATCH_SIZE` and `VIDEO_GENERATION_BATCH_SIZE` default to 10 and 2 per worker pass. Draft jobs run one at a time, starting with the workspace served least recently. The Channels page shows when upload metadata is due for a retry. The Videos page shows when draft processing is due to retry or resume after the daily limit.
 
@@ -148,11 +150,11 @@ docker compose up -d
 
 Verify all three services (`db`, `backend`, `nginx`) are healthy and `https://your-domain.example/api/health` returns `{"status":"ok"}`.
 
-### 4. Database Backup & Restore
+### 4. Database Backup, Restore, Rollback & Incident Recovery
 
 **Backup:**
 ```bash
 docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > backup_$(date +%F).sql
 ```
 
-Restore into a new database with the backend stopped. Reconcile YouTube sends before resuming dispatch. [Restore and recovery steps](DEPLOYMENT.md#restore-postgresql)
+Restore into a new database with the backend stopped and reconcile YouTube sends before resuming dispatch. See [DEPLOYMENT.md](DEPLOYMENT.md) for full installation, upgrade, OAuth/SMTP/Telegram setup, secrets rotation, rollback, and incident recovery procedures. Keep `REGISTRATION_ENABLED=false` until all S6.3 release acceptance checks are recorded.

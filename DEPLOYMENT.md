@@ -13,7 +13,8 @@ This guide covers deploying **YouTube Visibility Engine** on a 1 GB RAM Ubuntu V
 - Accounts / credentials for:
   - Google Cloud Console (YouTube Data API v3 key + optional OAuth 2.0 Web Client)
   - Nebius Token Factory (`NEBIUS_API_KEY`)
-  - Optional Telegram Bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`)
+  - Transactional SMTP email relay (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`)
+  - Optional per-workspace Telegram bots paired through **Settings → Telegram alerts**
 
 ---
 
@@ -116,7 +117,8 @@ Fill in `.env` with placeholders replaced by your real values:
 - `YOUTUBE_API_KEY=<google-api-key>`
 - `NEBIUS_API_KEY=<nebius-api-key>`, `NEBIUS_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional; required only for publishing)
-- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET` (optional)
+- `SMTP_HOST`, `SMTP_PORT=587`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` (STARTTLS relay for email verification and password recovery)
+- `SUPPORT_CONTACT` (email address or URL shown on `/privacy` before opening signup)
 - `TLS_CERTS_DIR=./deploy/certs`
 - Calibrated 1 GB VM and provider budget limits (defaults in `.env.example`):
   - `REGISTRATION_ENABLED=false` (keep closed until S6.3 release acceptance)
@@ -124,6 +126,8 @@ Fill in `.env` with placeholders replaced by your real values:
   - `WORKSPACE_DAILY_GENERATION_LIMIT=30`, `GLOBAL_DAILY_GENERATION_LIMIT=250`
   - `DAILY_PUBLISH_LIMIT=20`, `GLOBAL_DAILY_PUBLISH_LIMIT=100` (5,000 YouTube quota units/day max for `commentThreads.insert`)
   - `VIDEO_METADATA_BATCH_SIZE=10`, `VIDEO_GENERATION_BATCH_SIZE=2`, `VIDEO_WORKER_INTERVAL_SECONDS=10`
+  - `CLOSED_ACCOUNT_RETENTION_DAYS=30`
+- Leave legacy `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `TELEGRAM_WEBHOOK_SECRET` empty for SaaS deployments.
 
 ---
 
@@ -134,7 +138,8 @@ Fill in `.env` with placeholders replaced by your real values:
 1. Enable **YouTube Data API v3** and create an API key (`YOUTUBE_API_KEY`).
 2. Configure the **OAuth consent screen**:
    - Add scope `https://www.googleapis.com/auth/youtube.force-ssl`.
-   - While in **Testing** mode, add your Google/YouTube account email under **Test users** (otherwise Google will block login with `Access blocked`).
+   - Add your support email (`SUPPORT_CONTACT`), privacy policy link (`https://your-domain.example/privacy`), and app homepage.
+   - While in **Testing** mode, add your Google/YouTube test account emails under **Test users**. Publish the consent screen to **In production** and complete any required Google verification before enabling `REGISTRATION_ENABLED=true`.
 3. Create a **Web application** OAuth 2.0 Client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
 4. Add authorized redirect URI:
    - `https://your-domain.example/api/oauth/youtube/callback`
@@ -227,3 +232,22 @@ Point the recovery process at the restored database and keep `ENABLE_SCHEDULER=f
 2. Review every restored scheduled, in-flight or uncertain send. If YouTube confirms a match, preserve its verified comment ID and reservation. If a scheduled send definitely never left the app, cancel it and require a fresh Publish confirmation. Resolve a confirmed non-delivery through manual recovery. Leave inconclusive sends blocked.
 3. If a post exists on YouTube and its local record is missing, reconstruct and verify the posting record and reservation before enabling dispatch for that identity. Keep publishing disabled for any identity whose history remains unresolved.
 4. Confirm the recovered counts and outcomes, then resume the scheduler. Enable publishing only for reconciled identities.
+
+---
+
+## 9. Rollback & Incident Recovery
+
+### Rollback a Failed Upgrade
+
+1. Keep `backend` stopped (`docker compose stop backend`) and take no new callbacks while rolling back.
+2. Because forward-only security/safety migrations (`6b0c2a7a8d10`, `7e8209de53fa`) guard against unsafe downgrades, restore your pre-upgrade `pg_dump` backup into a clean database rather than running `alembic downgrade` on live user data.
+3. Pin the previous `BACKEND_IMAGE` and `FRONTEND_IMAGE` tags in `.env` and start with `ENABLE_SCHEDULER=false` while reconciling any sends between backup and upgrade (see Section 8).
+4. Once verified, restore `ENABLE_SCHEDULER=true` and restart `backend`.
+
+### Incident Recovery & Secret Rotation
+
+- **Abuse or quota spike**: Set `REGISTRATION_ENABLED=false` in `.env` and restart `backend` (`docker compose up -d --no-deps backend`) to close public registration immediately without affecting existing users.
+- **Compromised `JWT_SECRET`**: Rotate `JWT_SECRET` in `.env` and restart `backend` to invalidate all active user sessions immediately.
+- **Compromised `TOKEN_ENCRYPTION_KEY`**: Encrypted Google OAuth tokens and workspace Telegram bot tokens cannot be decrypted with a new key. Rotate the key, clear `oauth_accounts` and `telegram_bindings` (`DELETE FROM oauth_accounts; DELETE FROM telegram_bindings;`), and ask affected users to reconnect in **Settings**.
+- **Compromised Google OAuth client or API key**: Rotate credentials in Google Cloud Console, update `.env`, and restart `backend`.
+- **Uncertain YouTube send**: Never delete an `uncertain` row before verifying on YouTube. Use **Settings / Queue** manual recovery once the YouTube comment ID or non-delivery is confirmed.
