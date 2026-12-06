@@ -20,6 +20,8 @@ from app.routes.settings import router as settings_router
 from app.routes.telegram import router as telegram_router
 from app.routes.videos import router as videos_router
 from app.routes.webhook import router as webhook_router
+from app.routes.workspace_telegram import settings_router as telegram_settings_router
+from app.routes.workspace_telegram import webhook_router as telegram_pairing_router
 from app.schemas import StatusResponse
 from app.services.app_settings import get_or_create_app_settings
 
@@ -67,7 +69,7 @@ app = FastAPI(
 
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError):
-    if request.url.path.startswith("/api/auth/"):
+    if request.url.path.startswith(("/api/auth/", "/api/settings/telegram")):
         return JSONResponse(
             status_code=422,
             content={
@@ -89,6 +91,7 @@ api_router.include_router(comments_router)
 api_router.include_router(analytics_router)
 api_router.include_router(oauth_router)
 api_router.include_router(settings_router)
+api_router.include_router(telegram_settings_router)
 
 
 @api_router.get("/health", response_model=StatusResponse, tags=["health"])
@@ -101,3 +104,4 @@ async def health() -> StatusResponse:
 app.include_router(api_router)
 app.include_router(webhook_router)
 app.include_router(telegram_router)
+app.include_router(telegram_pairing_router)

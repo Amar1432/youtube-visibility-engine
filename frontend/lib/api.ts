@@ -40,6 +40,18 @@ export interface PublishingSettings {
   default_generation_prompt: string;
 }
 
+export interface TelegramSettings {
+  status: "unavailable" | "disconnected" | "unpaired" | "pairing" | "verify_chat" | "connected";
+  bot_username: string | null;
+  pairing_id: string | null;
+  pairing_expires_at: string | null;
+  chat_id: string | null;
+  chat_label: string | null;
+  draft_alerts: boolean;
+  reply_alerts: boolean;
+  last_error: string | null;
+}
+
 export interface Subscription {
   status: string;
   lease_expires_at: string | null;

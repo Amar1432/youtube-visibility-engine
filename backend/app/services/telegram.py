@@ -8,6 +8,47 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 
 
+class _TelegramRequestLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        # HTTPX includes the request URL as a log argument. Bot API URLs contain tokens.
+        return not (
+            isinstance(args, tuple)
+            and any(str(arg).startswith("https://api.telegram.org/bot") for arg in args)
+        )
+
+
+logging.getLogger("httpx").addFilter(_TelegramRequestLogFilter())
+
+
+class TelegramError(Exception):
+    """A Bot API request failed without exposing provider data or bot credentials."""
+
+
+async def telegram_api(
+    token: str,
+    method: str,
+    payload: dict | None = None,
+    *,
+    client: httpx.AsyncClient | None = None,
+):
+    try:
+        url = f"https://api.telegram.org/bot{token}/{method}"
+        if client is None:
+            async with httpx.AsyncClient(timeout=10.0) as owned_client:
+                response = await owned_client.post(url, json=payload)
+        else:
+            response = await client.post(url, json=payload, timeout=10.0)
+        body = response.json()
+        if not response.is_success or body.get("ok") is not True:
+            raise TelegramError("Telegram rejected the request")
+        return body["result"]
+    except (httpx.HTTPError, ValueError, AttributeError, KeyError):
+        raise TelegramError(
+            "Telegram could not be reached or returned an invalid response"
+        ) from None
+
+
 @dataclass(slots=True)
 class TelegramDraftItem:
     comment_id: int | None
@@ -51,8 +92,8 @@ async def _send_message_to_chats(
                 logger.warning("Telegram sendMessage failed for %s: HTTP %s", cid, resp.status_code)
                 return False
             return True
-        except httpx.HTTPError as exc:
-            logger.warning("Telegram sendMessage network error for %s: %s", cid, exc)
+        except httpx.HTTPError:
+            logger.warning("Legacy Telegram sendMessage network error")
             return False
 
     if client is not None:

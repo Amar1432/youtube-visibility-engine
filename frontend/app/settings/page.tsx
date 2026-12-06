@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { applyColorScheme } from "@/components/app-shell";
 import { AccountEmailForm } from "@/components/account-email-form";
 import { AutomationSettingsCard } from "@/components/automation-settings-card";
+import { TelegramSettingsCard } from "@/components/telegram-settings-card";
 import { apiFetch, PublishingSettings, User } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 
@@ -208,6 +209,8 @@ export default function SettingsPage() {
           </div>
         )}
       </Card>
+
+      {profile?.workspace_id != null && <TelegramSettingsCard />}
 
       {profile?.can_enroll_email && (
         <Card id="account-email" className="space-y-3 p-5">

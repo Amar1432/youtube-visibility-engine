@@ -4,11 +4,12 @@ import { ArrowRight, Check, Radio, Send, Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, Card, Input } from "@/components/ui";
-import { apiFetch, type Channel, type PublishingSettings } from "@/lib/api";
+import { apiFetch, type Channel, type PublishingSettings, type TelegramSettings } from "@/lib/api";
 
 export default function OnboardingPage() {
   const [channels, setChannels] = useState<Channel[]>();
   const [settings, setSettings] = useState<PublishingSettings>();
+  const [telegram, setTelegram] = useState<TelegramSettings | null>(null);
   const [loadError, setLoadError] = useState("");
   const [channelId, setChannelId] = useState("");
   const [followError, setFollowError] = useState("");
@@ -20,7 +21,9 @@ export default function OnboardingPage() {
     Promise.all([
       apiFetch<Channel[]>("/api/channels", options),
       apiFetch<PublishingSettings>("/api/settings", options),
-    ]).then(([savedChannels, savedSettings]) => {
+      apiFetch<TelegramSettings>("/api/settings/telegram", options).catch(() => null),
+    ]).then(([savedChannels, savedSettings, savedTelegram]) => {
+      setTelegram(savedTelegram);
       setChannels(savedChannels);
       setSettings(savedSettings);
     }).catch(() => {
@@ -117,9 +120,18 @@ export default function OnboardingPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-semibold">Telegram alerts</h2>
-                  <Badge>Optional</Badge>
+                  <Badge tone={telegram?.status === "connected" ? "success" : "neutral"}>
+                    {telegram?.status === "connected" ? "Connected" : "Optional"}
+                  </Badge>
                 </div>
-                <p className="mt-1 text-sm text-muted">Pair a private chat to receive review alerts when Telegram pairing opens.</p>
+                <p className="mt-1 text-sm text-muted">
+                  {telegram?.status === "connected"
+                    ? `Paired with ${telegram.chat_label}.`
+                    : "Connect your bot and pair a private chat."}
+                </p>
+                <Link href="/settings#telegram-alerts" className="mt-2 inline-block text-sm underline underline-offset-4">
+                  Telegram settings
+                </Link>
               </div>
             </Card>
           </li>

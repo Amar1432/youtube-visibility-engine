@@ -13,6 +13,12 @@ Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables 
 In **Settings → YouTube Publishing Account**, connect Google and choose the YouTube channel shown after consent. Credentials are encrypted and linked to that workspace. Publishing starts disabled. Enable it in Settings, then open **Publish** on an approved draft to confirm the exact text, destination video and posting channel. Reconnecting replaces the local credentials and clears pending confirmations. Disconnecting removes local credentials and requests revocation from Google. Replacement leaves the previous Google grant in place because Google revocation can invalidate other tokens for that same grant. [Google token revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 
+## Connect Telegram
+
+Use a dedicated bot created through BotFather. Open **Settings → Telegram alerts**, enter the bot token, and generate a pairing code. Send the command in a private chat with the bot, then check and confirm the detected destination in Settings. The code expires after ten minutes. Once connected, send a test alert and set preferences for draft-ready and reply alerts. Replacing a bot token requires pairing the chat again.
+
+Telegram must be able to reach `PUBLIC_BASE_URL` over HTTPS. The app registers a workspace-specific webhook and encrypts the bot token with `TOKEN_ENCRYPTION_KEY`. [Telegram Bot API webhooks](https://core.telegram.org/bots/api#setwebhook)
+
 ## Workspace processing limits
 
 `WORKSPACE_FOLLOW_LIMIT` defaults to 20 active channels per workspace. `WORKSPACE_DAILY_GENERATION_LIMIT` defaults to 30 attempts per workspace and resets at midnight in Asia/Kolkata. Initial generation, retries and manual regeneration each use one attempt. An automatic replacement batch is part of its initial attempt.

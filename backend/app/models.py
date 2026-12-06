@@ -445,6 +445,31 @@ class OAuthAccount(Base):
     )
 
 
+class TelegramBinding(Base):
+    """One bot and one verified private Telegram chat for a workspace."""
+
+    __tablename__ = "telegram_bindings"
+
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    bot_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    bot_username: Mapped[str] = mapped_column(String(32))
+    encrypted_token: Mapped[str] = mapped_column(Text)
+    webhook_id: Mapped[UUID] = mapped_column(unique=True)
+    webhook_secret_digest: Mapped[str] = mapped_column(String(64))
+    pairing_id: Mapped[UUID | None] = mapped_column()
+    pairing_code_digest: Mapped[str | None] = mapped_column(String(64))
+    pairing_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    chat_label: Mapped[str | None] = mapped_column(String(160))
+    chat_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft_alerts: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    reply_alerts: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
 class AppSettings(Base):
     """Singleton runtime automation and polling configuration."""
 

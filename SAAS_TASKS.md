@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. Next is S5.1, workspace Telegram bot setup and private chat pairing. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5.1 is complete. Next is S5.2, scoped Telegram alerts and review actions. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -103,9 +103,11 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 ## S5 · Connect Telegram (requires S2 and S3, uses S4 for publishing links)
 
-- [ ] S5.1 Replace deployment-wide bot token and chat allow-list with encrypted per-workspace credentials, verified private-chat pairing, test alert, notification preferences, rotation and disconnect in Settings.
+- [x] S5.1 Replace deployment-wide bot token and chat allow-list with encrypted per-workspace credentials, verified private-chat pairing, test alert, notification preferences, rotation and disconnect in Settings.
 - [ ] S5.2 Route draft and reply alerts through the owner's verified binding. Authenticate inbound webhooks per bot, deduplicate update IDs, validate sender plus chat, and resolve every action inside that workspace. Bound delivery retries and recheck the binding before each send.
 - [ ] S5.3 Replace current approve-and-schedule buttons and custom-comment scheduling with review and a link to web confirmation. Disable legacy like and automatic write paths for the SaaS release, including previously issued buttons.
+
+**S5.1 verification.** Workspaces can connect a dedicated bot, confirm a private chat using an expiring one-use code, save preferences, send a test alert, rotate the token and disconnect. Tests cover two independent bots, duplicate ownership, replay, expiry, wrong destinations, stale webhooks and delivery failures. The browser walked through setup and the test alert against the real API with mocked Telegram. All 77 backend tests, Ruff, frontend lint and the static export passed. Live Telegram verification remains a release check. [Telegram Bot API webhooks](https://core.telegram.org/bots/api#setwebhook)
 
 **Exit check.** Two bots deliver only their owner's alerts. Wrong sender, wrong chat, expired code, stale buttons, cross-workspace targets and replay produce no unauthorized action. Disconnecting one bot stops its deliveries while the other still receives alerts.
 
