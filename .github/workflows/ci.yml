@@ -150,9 +150,8 @@ jobs:
           FRONTEND_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-nginx:${GITHUB_SHA}"
           SSH_OPTS=(-i "$KEY_FILE" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS_FILE")
 
-          scp -q "${SSH_OPTS[@]}" docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.yml"
-          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "DEPLOY_PATH=$(printf %q "$DEPLOY_PATH") BACKEND_IMAGE=$(printf %q "$BACKEND_IMAGE") FRONTEND_IMAGE=$(printf %q "$FRONTEND_IMAGE") bash -s" <<'EOF'
+          DEPLOY_SCRIPT="$SSH_DIR/deploy.sh"
+          cat > "$DEPLOY_SCRIPT" <<'EOF'
           set -euo pipefail
           cd "$DEPLOY_PATH"
           BACKEND_IMAGE="$BACKEND_IMAGE" FRONTEND_IMAGE="$FRONTEND_IMAGE" docker compose pull backend nginx
@@ -164,7 +163,7 @@ jobs:
           mv "$tmp_env" .env
           trap - EXIT
           docker compose stop backend
-          docker compose run --rm --no-deps --pull never backend uv run --no-sync alembic upgrade head
+          docker compose run --rm -T --no-deps --pull never backend uv run --no-sync alembic upgrade head
           docker compose up -d --no-deps --no-build --pull never backend nginx
           docker compose exec -T nginx nginx -s reload
           for i in $(seq 1 15); do
@@ -178,7 +177,14 @@ jobs:
             fi
             sleep 2
           done
+          echo "Health check passed:"
           curl -fsSLk https://127.0.0.1/api/health
           echo ""
+          docker compose ps
           docker image prune -f >/dev/null || true
           EOF
+
+          scp -q "${SSH_OPTS[@]}" docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.yml"
+          scp -q "${SSH_OPTS[@]}" "$DEPLOY_SCRIPT" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/yve-deploy-${GITHUB_SHA}.sh"
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "REMOTE_SCRIPT=/tmp/yve-deploy-${GITHUB_SHA}.sh; trap 'rm -f \"\$REMOTE_SCRIPT\"' EXIT; DEPLOY_PATH=$(printf %q "$DEPLOY_PATH") BACKEND_IMAGE=$(printf %q "$BACKEND_IMAGE") FRONTEND_IMAGE=$(printf %q "$FRONTEND_IMAGE") bash \"\$REMOTE_SCRIPT\""
