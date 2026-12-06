@@ -52,6 +52,7 @@ export function applyColorScheme(scheme: "light" | "dark" | "system") {
 }
 
 const PUBLIC_PAGES = new Set([
+  "/welcome",
   "/register",
   "/verify-email",
   "/forgot-password",
