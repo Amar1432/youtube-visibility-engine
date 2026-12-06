@@ -45,7 +45,9 @@ async def test_login_me_and_logout_flow(client: AsyncClient) -> None:
 
     me_resp = await client.get("/api/auth/me")
     assert me_resp.status_code == 200
-    assert me_resp.json() == {"id": body["id"], "username": "admin"}
+    assert me_resp.json() == {
+        "id": body["id"], "username": "admin", "workspace_id": None, "can_enroll_email": False
+    }
 
     logout_resp = await client.post(
         "/api/auth/logout",

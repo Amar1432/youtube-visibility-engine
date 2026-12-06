@@ -13,11 +13,14 @@ import {
   Moon,
   Radio,
   Settings,
+  ListChecks,
   Sun,
   X,
 } from "lucide-react";
-import { ApiError, apiFetch, User } from "@/lib/api";
-import { Button, Card, Input } from "@/components/ui";
+import { apiFetch, User } from "@/lib/api";
+import { Button } from "@/components/ui";
+import { AccountFrame } from "@/components/account-frame";
+import { SignInForm } from "@/components/sign-in-form";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -48,16 +51,18 @@ export function applyColorScheme(scheme: "light" | "dark" | "system") {
   }
 }
 
+const PUBLIC_PAGES = new Set(["/register", "/verify-email", "/forgot-password", "/reset-password"]);
+
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, "") || "/";
+  if (PUBLIC_PAGES.has(pathname)) return children;
+  return <PrivateShell pathname={pathname}>{children}</PrivateShell>;
+}
+
+function PrivateShell({ children, pathname }: { children: React.ReactNode; pathname: string }) {
   const [user, setUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loggingIn, setLoggingIn] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,24 +80,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, []);
-
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setLoginError(null);
-    setLoggingIn(true);
-    try {
-      const res = await apiFetch<User>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
-      setUser(res);
-      setPassword("");
-    } catch (err) {
-      setLoginError(err instanceof ApiError ? err.message : "Sign in failed");
-    } finally {
-      setLoggingIn(false);
-    }
-  }
 
   async function handleLogout() {
     try {
@@ -131,48 +118,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!user) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <Card className="w-full max-w-sm p-6">
-          <h1 className="text-lg font-semibold">YouTube Visibility Engine</h1>
-          <p className="mt-1 text-sm text-muted">
-            Sign in with your private admin account.
-          </p>
-          <form onSubmit={handleLogin} className="mt-5 space-y-4">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-muted">
-                Username
-              </label>
-              <Input
-                type="text"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-muted">
-                Password
-              </label>
-              <Input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            {loginError && (
-              <p className="text-sm text-red-600 dark:text-red-400">{loginError}</p>
-            )}
-            <Button type="submit" className="w-full" disabled={loggingIn}>
-              {loggingIn ? "Signing in..." : "Sign in"}
-            </Button>
-          </form>
-        </Card>
-      </div>
+      <AccountFrame title="Sign in" description="Open your workspace to follow channels and review drafts.">
+        <SignInForm onSignedIn={setUser} />
+        <p className="mt-5 border-t border-border pt-5 text-sm text-muted">
+          New here? <Link href="/register" className="text-foreground underline underline-offset-4">Create an account</Link>
+        </p>
+      </AccountFrame>
     );
   }
+
+  const items = user.workspace_id === null
+    ? NAV_ITEMS
+    : [...NAV_ITEMS, { href: "/onboarding", label: "Workspace setup", icon: ListChecks }];
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -191,7 +148,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
         <nav className="mt-4 space-y-1">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          {items.map(({ href, label, icon: Icon }) => {
             const active =
               href === "/" ? pathname === "/" : pathname.startsWith(href);
             return (

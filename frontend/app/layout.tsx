@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "YouTube Visibility Engine",
-  description: "Private admin workspace for channel monitoring and comment review",
+  description: "A workspace for YouTube channel monitoring and comment review",
 };
 
 const themeInitScript = `

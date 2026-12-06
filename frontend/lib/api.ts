@@ -10,6 +10,8 @@ export class ApiError extends Error {
 export interface User {
   id: number;
   username: string;
+  workspace_id: number | null;
+  can_enroll_email: boolean;
 }
 
 export interface Analytics {

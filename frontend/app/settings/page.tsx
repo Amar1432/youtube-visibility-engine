@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { applyColorScheme } from "@/components/app-shell";
+import { AccountEmailForm } from "@/components/account-email-form";
 import { AutomationSettingsCard } from "@/components/automation-settings-card";
-import { apiFetch, PublishingSettings } from "@/lib/api";
+import { apiFetch, PublishingSettings, User } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<PublishingSettings | null>(null);
+  const [profile, setProfile] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,8 +28,12 @@ export default function SettingsPage() {
   async function loadSettings() {
     setLoading(true);
     try {
-      const res = await apiFetch<PublishingSettings>("/api/settings");
+      const [res, user] = await Promise.all([
+        apiFetch<PublishingSettings>("/api/settings"),
+        apiFetch<User>("/api/auth/me"),
+      ]);
       setSettings(res);
+      setProfile(user);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
@@ -92,7 +98,7 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      <Card className="p-5 space-y-4">
+      <Card id="youtube-publishing" className="p-5 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-semibold">YouTube Publishing Account</h2>
@@ -119,7 +125,7 @@ export default function SettingsPage() {
               </div>
               <Button
                 variant={settings.publishing_enabled ? "primary" : "outline"}
-                disabled={busy}
+                disabled={busy || (profile?.workspace_id != null && !settings.publishing_enabled)}
                 onClick={togglePublishing}
               >
                 {settings.publishing_enabled
@@ -131,7 +137,7 @@ export default function SettingsPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                disabled={busy}
+                disabled={busy || profile?.workspace_id != null}
                 onClick={() => {
                   window.location.href = "/api/oauth/youtube/start";
                 }}
@@ -147,10 +153,12 @@ export default function SettingsPage() {
               </Button>
             </div>
           </div>
+        ) : profile?.workspace_id != null ? (
+          <p className="text-sm text-muted">YouTube connection for workspaces is coming in a later release.</p>
         ) : (
           <div>
             <Button
-              disabled={loading}
+              disabled={loading || !profile}
               onClick={() => {
                 window.location.href = "/api/oauth/youtube/start";
               }}
@@ -160,6 +168,16 @@ export default function SettingsPage() {
           </div>
         )}
       </Card>
+
+      {profile?.can_enroll_email && (
+        <Card id="account-email" className="space-y-3 p-5">
+          <div>
+            <h2 className="font-semibold">Account email</h2>
+            <p className="text-sm text-muted">Verify an email address to enable email sign-in and password recovery.</p>
+          </div>
+          <AccountEmailForm purpose="enroll" />
+        </Card>
+      )}
 
       <AutomationSettingsCard
         initialSettings={settings}

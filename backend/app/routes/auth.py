@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_authenticated_user, require_csrf
 from app.config import get_settings
 from app.db import get_db
-from app.models import User
+from app.models import User, Workspace
 from app.schemas import LoginRequest, LoginResponse, StatusResponse, UserResponse
 from app.security import (
     LoginRateLimiter,
@@ -118,6 +118,17 @@ async def logout(
 
 
 @router.get("/me", response_model=UserResponse)
-async def me(user: Annotated[User, Depends(get_authenticated_user)]) -> UserResponse:
-    """Return the currently authenticated admin."""
-    return UserResponse(id=user.id, username=user.username or user.email or "")
+async def me(
+    user: Annotated[User, Depends(get_authenticated_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserResponse:
+    """Return the currently authenticated account and setup capabilities."""
+    workspace_id = await db.scalar(select(Workspace.id).where(Workspace.owner_user_id == user.id))
+    return UserResponse(
+        id=user.id,
+        username=user.username or user.email or "",
+        workspace_id=workspace_id,
+        can_enroll_email=(
+            workspace_id is not None and user.username is not None and user.email is None
+        ),
+    )

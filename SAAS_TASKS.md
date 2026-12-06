@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S2.2 is complete. Next is S2.3, the signup and onboarding screens. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S2 is complete. Next is S3.1, shared WebSub subscriptions. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -61,13 +61,15 @@ Paths below are relative to `backend/app/`.
 
 - [x] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Add verified email enrollment for the existing username-only owner. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
 - [x] S2.2 Establish a required workspace context for private APIs. Apply it to channels, videos, comments, settings, analytics, reports, replies and operational recovery. Remove singleton fallback behavior. Exercise direct IDs, nested resources, list filters and empty states with two users.
-- [ ] S2.3 Build statically exported registration, verification, recovery and onboarding screens. Show checklist progress from saved state, with first follow, optional Google and Telegram setup, and a return path to the queue.
+- [x] S2.3 Build statically exported registration, verification, recovery and onboarding screens. Show checklist progress from saved state, with first follow, optional Google and Telegram setup, and a return path to the queue.
 
-**S2.1 verification.** The email account APIs passed concurrent registration and verification, replay, expiry, mail failure and retry, legacy enrollment, and session invalidation checks on PostgreSQL. All 43 backend tests, Ruff and Alembic schema comparison passed. Mail delivery was mocked. Public signup defaults off. The browser flow and live email delivery remain scheduled for S2.3 and S6.3.
+**S2.1 verification.** The email account APIs passed concurrent registration and verification, replay, expiry, mail failure and retry, legacy enrollment, and session invalidation checks on PostgreSQL. All 43 backend tests, Ruff and Alembic schema comparison passed. Mail delivery was mocked. Public signup defaults off. Live email delivery remains scheduled for S6.3.
 
 **S2.2 verification.** Two signed-in users shared one public source and video while keeping independent channel labels, queue context, drafts, replies, counts and settings. Known foreign IDs returned 404 on review and recovery routes, and unfollowing or rejecting in one workspace left the other workspace intact. All 44 backend tests and Ruff passed on isolated PostgreSQL.
 
 Scoped follows are persisted. WebSub lease activation and delivery fan-out follow in S3. New workspace publishing and Google connection stay closed until S4. An unmigrated legacy admin still uses explicitly unassigned records. Scheduled legacy processing and Telegram callbacks stop using the private-app flow once the legacy owner has a workspace.
+
+**S2.3 verification.** Next.js exported the registration, verification, recovery and onboarding routes. A local Chrome run used the real account API with captured email links and synthetic YouTube metadata. It exercised account creation, sign-in, a first follow that survived reload, navigation to the approval queue, and password reset at a mobile viewport. ESLint, the static build, Ruff and all 44 backend tests passed. Workspace setup shows the saved YouTube connection state and identifies Telegram as optional. The live connection and pairing flows are covered by S4 and S5.
 
 **Exit check.** Two users register and resume separate workspaces after logout. Duplicate signups cannot provision another workspace for the same email. Unverified users cannot consume provider resources. Neither user can read or change the other's objects using a known ID.
 

@@ -8,9 +8,9 @@ from email.message import EmailMessage
 from app.config import Settings
 
 _LINKS = {
-    "register": ("Verify your email", "/verify-email/"),
-    "enroll": ("Verify your account email", "/verify-email/"),
-    "reset": ("Reset your password", "/reset-password/"),
+    "register": ("Verify your email", "/verify-email"),
+    "enroll": ("Verify your account email", "/verify-email"),
+    "reset": ("Reset your password", "/reset-password"),
 }
 
 

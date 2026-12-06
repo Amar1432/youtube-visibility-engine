@@ -8,7 +8,7 @@ The SaaS delivery plan includes the offline legacy ownership migration and resto
 
 The FastAPI backend owns app sign-in and password recovery. The legacy admin can still sign in with a username. New accounts use verified email and choose their password when they redeem the verification link. Google OAuth is a separate connection for YouTube publishing.
 
-Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. The registration and recovery APIs can be tested on a disposable deployment. The browser screens for email links are part of S2.3.
+Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. Test signup and recovery on a disposable deployment with `REGISTRATION_ENABLED=true`. Start at `/register`. After verification and sign-in, open **Workspace setup** to follow your first channel and continue to the approval queue. The migrated admin can add a verified address from **Settings**.
 
 ## Local Backend Setup
 

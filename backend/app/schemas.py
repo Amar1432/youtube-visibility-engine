@@ -56,10 +56,12 @@ class LoginResponse(BaseModel):
 
 
 class UserResponse(BaseModel):
-    """Authenticated admin profile."""
+    """Authenticated account profile and setup context."""
 
     id: int
     username: str
+    workspace_id: int | None
+    can_enroll_email: bool
 
 
 class StatusResponse(BaseModel):
