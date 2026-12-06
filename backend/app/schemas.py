@@ -106,6 +106,7 @@ class ChannelResponse(BaseModel):
     monitoring_started_at: datetime
     is_active: bool
     subscription: SubscriptionResponse | None
+    metadata_retry_at: datetime | None = None
 
 
 class VideoResponse(BaseModel):

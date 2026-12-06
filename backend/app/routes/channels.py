@@ -2,12 +2,13 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import WorkspaceRead, WorkspaceWrite
+from app.config import get_settings
 from app.db import get_db
 from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import (
@@ -30,7 +31,9 @@ router = APIRouter(prefix="/channels", tags=["channels"])
 
 
 def _to_channel_response(
-    channel: Channel, follow: WorkspaceFollow | None = None
+    channel: Channel,
+    follow: WorkspaceFollow | None = None,
+    metadata_retry_at: datetime | None = None,
 ) -> ChannelResponse:
     preferences = follow if follow is not None else channel
     sub = channel.subscription
@@ -61,6 +64,7 @@ def _to_channel_response(
         monitoring_started_at=preferences.monitoring_started_at,
         is_active=preferences.is_active,
         subscription=sub_resp,
+        metadata_retry_at=metadata_retry_at,
     )
 
 
@@ -71,12 +75,22 @@ async def list_channels(
 ) -> list[ChannelResponse]:
     """List active monitored channels newest first."""
     if workspace_id is not None:
-        rows = await db.execute(
-            _owned_follows(workspace_id).order_by(
-                WorkspaceFollow.monitoring_started_at.desc(), Channel.id.desc()
+        metadata_retry = (
+            select(func.min(Video.next_retry_at))
+            .where(
+                Video.channel_id == WorkspaceFollow.channel_id,
+                Video.detected_at >= WorkspaceFollow.monitoring_started_at,
+                Video.processing_state.in_(("received", "pending")),
             )
+            .correlate(WorkspaceFollow)
+            .scalar_subquery()
         )
-        return [_to_channel_response(channel, follow) for channel, follow in rows]
+        rows = await db.execute(
+            _owned_follows(workspace_id)
+            .add_columns(metadata_retry)
+            .order_by(WorkspaceFollow.monitoring_started_at.desc(), Channel.id.desc())
+        )
+        return [_to_channel_response(channel, follow, retry) for channel, follow, retry in rows]
     result = await db.execute(
         select(Channel)
         .options(selectinload(Channel.subscription))
@@ -100,6 +114,25 @@ async def create_channel(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="youtube_channel_id is required",
         )
+
+    if workspace_id is not None:
+        # Serialize additions across different channels before spending provider quota.
+        await db.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext("workspace follows"), workspace_id))
+        )
+        follow_limit = get_settings().workspace_follow_limit
+        active_follows = await db.scalar(
+            select(func.count())
+            .select_from(WorkspaceFollow)
+            .where(
+                WorkspaceFollow.workspace_id == workspace_id, WorkspaceFollow.is_active.is_(True)
+            )
+        )
+        if active_follows >= follow_limit:
+            raise HTTPException(
+                status_code=409,
+                detail=f"You can follow up to {follow_limit} channels. Remove one to add another.",
+            )
 
     try:
         info = await fetch_channel_info(raw_identifier)

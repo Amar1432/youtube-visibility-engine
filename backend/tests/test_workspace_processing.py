@@ -1,15 +1,18 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
+from app.config import get_settings
 from app.db import async_session_factory
 from app.jobs import cleanup_stored_youtube_data, process_pending_videos
 from app.main import app
 from app.models import (
     AppSettings,
+    Channel,
     Comment,
     CommentReply,
     User,
@@ -335,3 +338,198 @@ async def test_copied_pending_video_resumes_after_legacy_migration(client, monke
         for api in (client, other):
             [review] = (await api.get("/api/comments")).json()
             assert review["context_json"]["topic"] == "Recovered upload"
+
+
+async def test_concurrent_additions_respect_independent_follow_limits(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "workspace_follow_limit", 1)
+    await setup_workspaces()
+    headers = await sign_in(client, username="legacy")
+    fetch = AsyncMock(side_effect=lambda identifier: YouTubeChannelInfo(identifier, identifier))
+    monkeypatch.setattr("app.routes.channels.fetch_channel_info", fetch)
+    monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", AsyncMock())
+
+    first, second = await asyncio.gather(
+        *(
+            client.post("/api/channels", headers=headers, json={"youtube_channel_id": source})
+            for source in ("UC_FIRST", "UC_SECOND")
+        )
+    )
+    assert sorted(result.status_code for result in (first, second)) == [201, 409]
+    assert fetch.await_count == 1
+    [follow] = (await client.get("/api/channels")).json()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        other_headers = await sign_in(other, email="new@example.test")
+        status = await other.post(
+            "/api/channels",
+            headers=other_headers,
+            json={"youtube_channel_id": follow["youtube_channel_id"]},
+        )
+        assert status.status_code == 201
+        assert (
+            await client.delete(f"/api/channels/{follow['id']}", headers=headers)
+        ).status_code == 200
+        assert (
+            await client.post(
+                "/api/channels", headers=headers, json={"youtube_channel_id": "UC_REPLACEMENT"}
+            )
+        ).status_code == 201
+        assert (await other.get("/api/channels")).json()[0]["id"] == follow["id"]
+
+
+async def test_generation_batches_rotate_and_limits_resume_after_reset(client, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "video_generation_batch_size", 1)
+    monkeypatch.setattr(settings, "workspace_daily_generation_limit", 1)
+    await setup_workspaces()
+    first_headers = await sign_in(client, username="legacy")
+    now = datetime.now(UTC)
+    async with async_session_factory.begin() as db:
+        first, second = (await db.scalars(select(Workspace).order_by(Workspace.id))).all()
+        source = Channel(
+            youtube_channel_id=SOURCE_ID,
+            resolved_name="Shared",
+            display_name="Shared",
+            is_active=False,
+        )
+        db.add(source)
+        await db.flush()
+        for owner, category in ((first, "First"), (second, "Second")):
+            db.add(
+                WorkspaceFollow(
+                    workspace_id=owner.id,
+                    channel_id=source.id,
+                    display_name="Shared",
+                    category=category,
+                    monitoring_started_at=now - timedelta(hours=1),
+                )
+            )
+        for index, owner in enumerate((first, first, second)):
+            detected = now + timedelta(seconds=index)
+            video = Video(
+                youtube_video_id=f"{VIDEO_ID}-{index}",
+                channel_id=source.id,
+                processing_state="shared:eligible",
+                published_at=detected,
+                detected_at=detected,
+                title="Growing Herbs on a Shaded Balcony",
+            )
+            db.add(video)
+            await db.flush()
+            db.add(
+                WorkspaceVideo(
+                    workspace_id=owner.id,
+                    video_id=video.id,
+                    channel_id=source.id,
+                    processing_state="eligible",
+                    detected_at=detected,
+                )
+            )
+        first_id = first.id
+
+    model = AsyncMock(return_value=draft_output("Queued"))
+    replacement = AsyncMock(return_value=draft_output("Replacement"))
+    monkeypatch.setattr("app.services.draft_generation.generate_initial_drafts", model)
+    monkeypatch.setattr("app.routes.comments.request_replacement_drafts", replacement)
+    monkeypatch.setattr(
+        "app.services.draft_generation.request_replacement_drafts",
+        AsyncMock(return_value={"comments": []}),
+    )
+    assert await process_pending_videos() == 1
+    assert model.await_args.args[1] == "First"
+    [queued, ready] = (await client.get("/api/videos")).json()
+    assert ready["processing_state"] == "ready"
+    assert queued["processing_state"] == "generation_limited"
+    resumes_at = datetime.fromisoformat(queued["next_retry_at"])
+    local_now = now.astimezone(ZoneInfo("Asia/Kolkata"))
+    assert resumes_at.date() == local_now.date() + timedelta(days=1)
+    assert (resumes_at.hour, resumes_at.minute) == (0, 0)
+    [review] = (await client.get("/api/comments")).json()
+    response = await client.post(
+        f"/api/comments/{review['comments'][0]['id']}/regenerate", headers=first_headers
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    replacement.assert_not_awaited()
+
+    # Raise the cap to prove queue order is fair even with capacity left in the older queue.
+    monkeypatch.setattr(settings, "workspace_daily_generation_limit", 2)
+    assert await process_pending_videos() == 1
+    assert model.await_args.args[1] == "Second"
+    monkeypatch.setattr(settings, "workspace_daily_generation_limit", 1)
+    assert await process_pending_videos() == 0
+
+    async with async_session_factory.begin() as db:
+        workspace = await db.get(Workspace, first_id)
+        workspace.generation_day = local_now.date() - timedelta(days=1)
+    assert await process_pending_videos() == 1
+    assert model.await_args.args[1] == "First"
+
+
+async def test_metadata_batches_retry_and_stop_after_last_eligible_follower_leaves(
+    client, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "video_metadata_batch_size", 1)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        source, first_headers, second_headers, upload_time, _, _ = await deliver_upload(
+            client, other, monkeypatch
+        )
+        async with async_session_factory.begin() as db:
+            db.add(
+                Video(
+                    youtube_video_id="another",
+                    channel_id=source,
+                    processing_state="received",
+                    detected_at=upload_time + timedelta(seconds=5),
+                )
+            )
+        fetch = AsyncMock(side_effect=YouTubeTransientError("try again"))
+        monkeypatch.setattr("app.jobs.fetch_video_metadata", fetch)
+        assert await process_pending_videos() == 1
+        fetch.assert_awaited_once_with(VIDEO_ID)
+        for api in (client, other):
+            [channel] = (await api.get("/api/channels")).json()
+            assert channel["metadata_retry_at"] is not None
+        for api, headers in ((client, first_headers), (other, second_headers)):
+            assert (await api.delete(f"/api/channels/{source}", headers=headers)).status_code == 200
+
+        assert await process_pending_videos() == 1
+        async with async_session_factory.begin() as db:
+            await db.execute(
+                update(Video)
+                .where(Video.youtube_video_id == VIDEO_ID)
+                .values(next_retry_at=upload_time)
+            )
+        assert await process_pending_videos() == 1
+        assert fetch.await_count == 1
+        async with async_session_factory() as db:
+            assert set((await db.scalars(select(Video.processing_state))).all()) == {
+                "shared:skipped"
+            }
+            assert await db.scalar(select(WorkspaceVideo.video_id)) is None
+
+
+async def test_failed_manual_regeneration_still_consumes_owner_budget(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "workspace_daily_generation_limit", 2)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        _, first_headers, _, upload_time, _, _ = await deliver_upload(client, other, monkeypatch)
+        monkeypatch.setattr(
+            "app.jobs.fetch_video_metadata", AsyncMock(return_value=metadata(upload_time))
+        )
+        monkeypatch.setattr(
+            "app.services.draft_generation.generate_initial_drafts",
+            AsyncMock(return_value=draft_output("First upload")),
+        )
+        await process_pending_videos()
+        [review] = (await client.get("/api/comments")).json()
+        comment_id = review["comments"][0]["id"]
+        failed_model = AsyncMock(side_effect=NebiusTransientError("model unavailable"))
+        monkeypatch.setattr("app.routes.comments.request_replacement_drafts", failed_model)
+        retry = f"/api/comments/{comment_id}/regenerate"
+        assert (await client.post(retry, headers=first_headers)).status_code == 502
+        assert (await client.post(retry, headers=first_headers)).status_code == 429
+        failed_model.assert_awaited_once()
+        [review] = (await client.get("/api/comments")).json()
+        assert review["comments"][0]["id"] == comment_id
+        async with async_session_factory() as db:
+            counts = await db.scalars(select(Workspace.generation_attempts).order_by(Workspace.id))
+            assert counts.all() == [2, 1]

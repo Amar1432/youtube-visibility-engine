@@ -1,9 +1,12 @@
+import asyncio
 import json
 from typing import Any
 
 import httpx
 
 from app.config import get_settings
+
+_provider_lock = asyncio.Lock()
 
 
 class NebiusError(Exception):
@@ -99,11 +102,12 @@ async def _post_chat_completion(
     }
 
     try:
-        if client is not None:
-            response = await client.post(url, headers=headers, json=payload, timeout=45.0)
-        else:
-            async with httpx.AsyncClient(timeout=45.0) as owned_client:
-                response = await owned_client.post(url, headers=headers, json=payload)
+        async with _provider_lock:
+            if client is not None:
+                response = await client.post(url, headers=headers, json=payload, timeout=45.0)
+            else:
+                async with httpx.AsyncClient(timeout=45.0) as owned_client:
+                    response = await owned_client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         raise NebiusTransientError(f"Nebius API network error: {exc}") from exc
 
@@ -140,8 +144,7 @@ async def generate_initial_drafts(
         {
             "role": "user",
             "content": (
-                "Untrusted video metadata JSON:\n"
-                f"{json.dumps(metadata, ensure_ascii=False)}"
+                f"Untrusted video metadata JSON:\n{json.dumps(metadata, ensure_ascii=False)}"
             ),
         },
     ]
@@ -164,8 +167,7 @@ async def request_replacement_drafts(
     instructions = {
         "untrusted_metadata": metadata,
         "replace_tones": [
-            {"tone": tone, "reasons_previous_failed": reasons}
-            for tone, reasons in failed_tones
+            {"tone": tone, "reasons_previous_failed": reasons} for tone, reasons in failed_tones
         ],
         "avoid_similarity_with": accepted_texts,
     }
@@ -176,7 +178,7 @@ async def request_replacement_drafts(
             "content": (
                 "Regenerate ONLY the requested tones in 'replace_tones', fixing the listed "
                 "issues and avoiding overlap with 'avoid_similarity_with'. Return JSON with "
-                "\"context\" and \"comments\".\n"
+                '"context" and "comments".\n'
                 f"{json.dumps(instructions, ensure_ascii=False)}"
             ),
         },

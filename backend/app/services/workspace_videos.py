@@ -1,11 +1,51 @@
-from datetime import datetime
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Channel, Video, WorkspaceFollow, WorkspaceVideo
+from app.config import get_settings
+from app.models import Channel, Video, Workspace, WorkspaceFollow, WorkspaceVideo
+
+_KOLKATA = ZoneInfo("Asia/Kolkata")
+WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
+
+
+def generation_resumes_at(workspace: Workspace, now: datetime) -> datetime | None:
+    local_day = now.astimezone(_KOLKATA).date()
+    if (
+        workspace.generation_day == local_day
+        and workspace.generation_attempts >= get_settings().workspace_daily_generation_limit
+    ):
+        return datetime.combine(local_day + timedelta(days=1), time.min, _KOLKATA)
+    return None
+
+
+def record_generation_attempt(workspace: Workspace, now: datetime) -> None:
+    local_day = now.astimezone(_KOLKATA).date()
+    if workspace.generation_day != local_day:
+        workspace.generation_day = local_day
+        workspace.generation_attempts = 0
+    workspace.generation_attempts += 1
+    workspace.last_generation_claim_at = now
+
+
+async def lock_workspace(db: AsyncSession, workspace_id: int) -> Workspace:
+    return (
+        await db.execute(
+            select(Workspace).where(Workspace.id == workspace_id).with_for_update(key_share=True)
+        )
+    ).scalar_one()
+
+
+def follows_upload(channel_id, detected_at):
+    return (
+        (WorkspaceFollow.channel_id == channel_id)
+        & WorkspaceFollow.is_active.is_(True)
+        & (WorkspaceFollow.monitoring_started_at <= detected_at)
+    )
 
 
 def legacy_video():
@@ -13,11 +53,8 @@ def legacy_video():
 
 
 def eligible_follow(video: Video):
-    return (
-        (WorkspaceFollow.channel_id == video.channel_id)
-        & WorkspaceFollow.is_active.is_(True)
-        & (WorkspaceFollow.monitoring_started_at <= video.detected_at)
-        & (WorkspaceFollow.monitoring_started_at <= video.published_at)
+    return follows_upload(video.channel_id, video.detected_at) & (
+        WorkspaceFollow.monitoring_started_at <= video.published_at
     )
 
 
@@ -40,23 +77,46 @@ async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
     )
 
 
-async def claim_workspace_video(db: AsyncSession, now: datetime, stale_cutoff: datetime):
-    return await db.scalar(
-        select(WorkspaceVideo)
-        .where(
-            (
-                (WorkspaceVideo.processing_state == "eligible")
-                & (WorkspaceVideo.next_retry_at.is_(None) | (WorkspaceVideo.next_retry_at <= now))
+async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
+    now = datetime.now(UTC)
+    local_day = now.astimezone(_KOLKATA).date()
+    limit = get_settings().workspace_daily_generation_limit
+    row = (
+        await db.execute(
+            select(WorkspaceVideo, Workspace)
+            .join(Workspace, Workspace.id == WorkspaceVideo.workspace_id)
+            .where(
+                (
+                    (WorkspaceVideo.processing_state == "eligible")
+                    & (
+                        WorkspaceVideo.next_retry_at.is_(None)
+                        | (WorkspaceVideo.next_retry_at <= now)
+                    )
+                )
+                | (
+                    (WorkspaceVideo.processing_state == "generating")
+                    & (WorkspaceVideo.claimed_at <= now - WORKSPACE_CLAIM_TIMEOUT)
+                ),
+                Workspace.generation_day.is_distinct_from(local_day)
+                | (Workspace.generation_attempts < limit),
             )
-            | (
-                (WorkspaceVideo.processing_state == "generating")
-                & (WorkspaceVideo.claimed_at <= stale_cutoff)
+            .order_by(
+                Workspace.last_generation_claim_at.asc().nullsfirst(),
+                WorkspaceVideo.detected_at,
+                WorkspaceVideo.video_id,
+                WorkspaceVideo.workspace_id,
             )
+            .limit(1)
+            .with_for_update(skip_locked=True, key_share=True, of=(WorkspaceVideo, Workspace))
         )
-        .order_by(WorkspaceVideo.detected_at, WorkspaceVideo.video_id, WorkspaceVideo.workspace_id)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
+    ).one_or_none()
+    if row is None:
+        return None
+    work, workspace = row
+    record_generation_attempt(workspace, now)
+    work.processing_state = "generating"
+    work.claimed_at = now
+    return work
 
 
 def select_video_rows(workspace_id: int | None):

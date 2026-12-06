@@ -24,6 +24,7 @@ from app.services.workspace_videos import (
     claim_workspace_video,
     eligible_follow,
     enqueue_workspace_videos,
+    follows_upload,
 )
 from app.services.youtube import (
     YouTubeAPIError,
@@ -147,7 +148,7 @@ async def _process_shared_upload(*, migrated: bool) -> bool:
             .where(pending, or_(Video.next_retry_at.is_(None), Video.next_retry_at <= now))
             .order_by(Video.detected_at, Video.id)
             .limit(1)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=True, key_share=True)
         )
         if video is None:
             return False
@@ -163,16 +164,8 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
     video.next_retry_at = None
     video.last_error = None
     state, reason = "skipped", "Source channel removed"
-    if (
-        shared
-        or channel.is_active
-        or await session.scalar(
-            select(
-                exists().where(
-                    WorkspaceFollow.channel_id == channel.id, WorkspaceFollow.is_active.is_(True)
-                )
-            )
-        )
+    if (not shared and channel.is_active) or await session.scalar(
+        select(exists().where(follows_upload(channel.id, video.detected_at)))
     ):
         try:
             meta = await fetch_video_metadata(video.youtube_video_id)
@@ -201,6 +194,9 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 video.channel_title = meta.channel_title
                 video.published_at = meta.published_at
                 video.view_count = meta.view_count
+                # Serialize fan-out with remove/re-follow after the provider returns.
+                with session.no_autoflush:
+                    await lock_channel(session, channel.id)
                 await enqueue_workspace_videos(session, video)
                 if shared or (
                     channel.is_active and meta.published_at >= channel.monitoring_started_at
@@ -273,39 +269,48 @@ async def _claim_next_eligible_video_id() -> int | None:
 
 
 async def process_pending_videos() -> int:
-    """Drain due pending and eligible videos one at a time."""
+    """Process bounded batches of due work one video at a time."""
     if _video_worker_lock.locked():
         return 0
 
+    settings = get_settings()
     processed = 0
     async with _video_worker_lock:
         async with async_session_factory() as session:
             migrated = await legacy_owner_migrated(session)
 
-        while await _process_shared_upload(migrated=migrated):
+        for _ in range(settings.video_metadata_batch_size):
+            if not await _process_shared_upload(migrated=migrated):
+                break
             processed += 1
 
         if not migrated:
-            while (video_id := await _claim_next_video_id()) is not None:
+            for _ in range(settings.video_metadata_batch_size):
+                video_id = await _claim_next_video_id()
+                if video_id is None:
+                    break
                 await _process_single_video(video_id)
                 processed += 1
 
-        while True:
-            now = datetime.now(UTC)
+        for _ in range(settings.video_generation_batch_size):
             async with async_session_factory.begin() as session:
-                work = await claim_workspace_video(session, now, now - timedelta(minutes=3))
-                if work is None:
-                    break
-                work.processing_state = "generating"
-                work.claimed_at = now
+                work = await claim_workspace_video(session)
+            if work is None:
+                break
             async with async_session_factory() as session:
                 await generate_drafts_for_video(
-                    session, work.video_id, workspace_id=work.workspace_id, claimed_at=now
+                    session,
+                    work.video_id,
+                    workspace_id=work.workspace_id,
+                    claimed_at=work.claimed_at,
                 )
             processed += 1
 
         if not migrated:
-            while (video_id := await _claim_next_eligible_video_id()) is not None:
+            for _ in range(settings.video_generation_batch_size):
+                video_id = await _claim_next_eligible_video_id()
+                if video_id is None:
+                    break
                 async with async_session_factory() as session:
                     await generate_drafts_for_video(session, video_id)
                 processed += 1

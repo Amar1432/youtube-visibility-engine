@@ -10,6 +10,12 @@ The FastAPI backend owns app sign-in and password recovery. The legacy admin can
 
 Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. Test signup and recovery on a disposable deployment with `REGISTRATION_ENABLED=true`. Start at `/register`. After verification and sign-in, open **Workspace setup** to follow your first channel and continue to the approval queue. The migrated admin can add a verified address from **Settings**.
 
+## Workspace processing limits
+
+`WORKSPACE_FOLLOW_LIMIT` defaults to 20 active channels per workspace. `WORKSPACE_DAILY_GENERATION_LIMIT` defaults to 30 attempts per workspace and resets at midnight in Asia/Kolkata. Initial generation, retries and manual regeneration each use one attempt. An automatic replacement batch is part of its initial attempt.
+
+`VIDEO_METADATA_BATCH_SIZE` and `VIDEO_GENERATION_BATCH_SIZE` default to 10 and 2 per worker pass. Draft jobs run one at a time, starting with the workspace served least recently. The Channels page shows when upload metadata is due for a retry. The Videos page shows when draft processing is due to retry or resume after the daily limit.
+
 ## Local Backend Setup
 
 ### Prerequisites

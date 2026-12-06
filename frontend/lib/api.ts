@@ -56,6 +56,7 @@ export interface Channel {
   monitoring_started_at: string;
   is_active: boolean;
   subscription: Subscription | null;
+  metadata_retry_at: string | null;
 }
 
 export interface VideoItem {

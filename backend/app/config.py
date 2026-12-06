@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     websub_webhook_max_bytes: int = 262144
     websub_require_signature: bool = True
 
+    workspace_follow_limit: int = Field(default=20, ge=1)
+    workspace_daily_generation_limit: int = Field(default=30, ge=1)
+    video_metadata_batch_size: int = Field(default=10, ge=1, le=100)
+    video_generation_batch_size: int = Field(default=2, ge=1, le=20)
     video_worker_interval_seconds: int = 10
     video_max_retries: int = 5
     video_retry_base_seconds: int = 30

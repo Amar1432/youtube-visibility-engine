@@ -37,7 +37,13 @@ from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.publishing import count_daily_capacity_used
 from app.services.replies import sync_comment_replies
-from app.services.workspace_videos import lock_video_state, select_video_rows
+from app.services.workspace_videos import (
+    generation_resumes_at,
+    lock_video_state,
+    lock_workspace,
+    record_generation_attempt,
+    select_video_rows,
+)
 
 router = APIRouter(prefix="/comments", tags=["comments"])
 
@@ -446,13 +452,9 @@ async def reject_comment(
     )
 
 
-@router.post("/{comment_id}/regenerate", response_model=CommentResponse)
-async def regenerate_comment(
-    comment_id: int,
-    workspace_id: WorkspaceWrite,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
-    """Regenerate only the selected tone, retaining the original on failure."""
+async def _lock_regeneration_target(
+    db: AsyncSession, comment_id: int, workspace_id: int | None
+) -> tuple[Comment, Channel | WorkspaceFollow]:
     comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
     if comment.state in _LOCKED_STATES:
         raise HTTPException(
@@ -460,18 +462,45 @@ async def regenerate_comment(
             detail=f"Cannot regenerate comment in state '{comment.state}'",
         )
 
+    if workspace_id is None:
+        return comment, comment.video.channel
+    follow = await db.get(
+        WorkspaceFollow, (workspace_id, comment.video.channel_id), populate_existing=True
+    )
+    if follow is None or not follow.is_active:
+        raise HTTPException(status_code=409, detail="Source channel has been removed")
+    return comment, follow
+
+
+@router.post("/{comment_id}/regenerate", response_model=CommentResponse)
+async def regenerate_comment(
+    comment_id: int,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Regenerate only the selected tone, retaining the original on failure."""
+    comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
+    if workspace_id is not None:
+        # Commit the charge before the provider call so a failed attempt still counts.
+        workspace = await lock_workspace(db, workspace_id)
+        now = datetime.now(UTC)
+        resumes_at = generation_resumes_at(workspace, now)
+        if resumes_at is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Daily draft generation limit reached. Try again after midnight IST.",
+                headers={"Retry-After": str(int((resumes_at - now).total_seconds()) + 1)},
+            )
+        record_generation_attempt(workspace, now)
+        await db.commit()
+        comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
+
     video = comment.video
     comparison_texts = await _get_comparison_texts(
         db, comment.video_id, exclude_comment_id=comment.id, workspace_id=workspace_id
     )
     source_meta = f"{video.title or ''}\n{video.description or ''}"
 
-    source = video.channel
-    if workspace_id is not None:
-        follow = await db.get(WorkspaceFollow, (workspace_id, video.channel_id))
-        if follow is None or not follow.is_active:
-            raise HTTPException(status_code=409, detail="Source channel has been removed")
-        source = follow
     app_settings = await get_or_create_app_settings(db, workspace_id)
     try:
         raw = await request_replacement_drafts(

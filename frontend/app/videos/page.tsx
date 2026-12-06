@@ -8,7 +8,7 @@ import { formatKolkataDateTime } from "@/lib/utils";
 
 function stateTone(state: string) {
   if (state === "ready" || state === "eligible") return "success" as const;
-  if (state === "pending" || state === "processing" || state === "generating") {
+  if (["pending", "processing", "generating", "generation_limited"].includes(state)) {
     return "warning" as const;
   }
   if (state === "failed" || state === "unavailable") return "danger" as const;
@@ -74,7 +74,11 @@ export default function VideosPage() {
                       {v.title || `(Pending metadata: ${v.youtube_video_id})`}
                     </h2>
                     <Badge tone={stateTone(v.processing_state)}>
-                      {v.processing_state}
+                      {v.processing_state === "generation_limited"
+                        ? "Daily limit reached"
+                        : v.next_retry_at
+                          ? "Retry queued"
+                          : v.processing_state}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted">
@@ -84,7 +88,13 @@ export default function VideosPage() {
                       ? v.view_count.toLocaleString()
                       : "Unavailable"}
                   </p>
-                  {v.status_reason && (
+                  {v.next_retry_at && (
+                    <p className="text-xs text-muted">
+                      {v.processing_state === "generation_limited" ? "Resumes after" : "Retries after"}{" "}
+                      {formatKolkataDateTime(v.next_retry_at)}.
+                    </p>
+                  )}
+                  {v.status_reason && v.processing_state !== "generation_limited" && (
                     <p className="text-xs text-amber-700 dark:text-amber-300">
                       Reason: {v.status_reason}
                     </p>

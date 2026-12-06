@@ -1,6 +1,6 @@
 # Implementation Plan
 
-The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S3.2 is complete. The next task is S3.3, follow and generation limits, fair scheduling and retry visibility. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
+The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S3 is complete. The next task is S4.1, workspace-bound Google OAuth. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
 
 ## Private MVP deployment progress
 

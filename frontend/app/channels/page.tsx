@@ -165,6 +165,11 @@ export default function ChannelsPage() {
                       Lease expires:{" "}
                       {formatKolkataDateTime(ch.subscription?.lease_expires_at)}
                     </p>
+                    {ch.metadata_retry_at && (
+                      <p className="text-xs text-muted">
+                        Upload details retry after {formatKolkataDateTime(ch.metadata_retry_at)}.
+                      </p>
+                    )}
                     {ch.subscription?.last_error && (
                       <p className="text-xs text-red-600 dark:text-red-400">
                         {ch.subscription.last_error}

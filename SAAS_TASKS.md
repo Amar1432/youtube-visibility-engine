@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S3.2 is complete. Next is S3.3, follow and generation limits, fair scheduling and retry visibility. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S3 is complete. Next is S4.1, workspace-bound Google OAuth. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -77,11 +77,13 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 - [x] S3.1 Split follow CRUD from shared WebSub lifecycle. Serialize first-follow/last-unfollow transitions, including re-follow during pending unsubscribe. Verify topic, signature and lease before accepting the applicable callback.
 - [x] S3.2 Fetch shared metadata once per delivery-processing cycle. Persist replay-safe fan-out, then claim eligible workspace/video work with bounded retries. Use the owner's category, language, prompt and recent drafts. Scope review transitions, reply polling, reports and retention cleanup to their owner.
-- [ ] S3.3 Stop pending work for a removed follow. Add configurable follow and generation limits, bounded batches and fair scheduling. Surface limit and retry states to the affected user.
+- [x] S3.3 Stop pending work for a removed follow. Add configurable follow and generation limits, bounded batches and fair scheduling. Surface limit and retry states to the affected user.
 
 **S3.1 verification.** Two concurrent follows share one subscription. Removing the final follower requests unsubscribe. A re-follow during verification waits for the outstanding unsubscribe to finish or time out. The scheduler retries due requests from PostgreSQL. Verified deliveries require a current lease and the configured signature check. The callback stores canonical workspace deliveries in the `received` state for S3.2. All 46 backend tests and Ruff passed with a mocked hub. Live hub verification remains part of release acceptance. [WebSub verification and delivery](https://www.w3.org/TR/websub/#h-verification-details)
 
 **S3.2 verification.** One verified upload fetches metadata once and creates one durable item for each eligible follower. Replays and title updates preserve the original draft sets. Generation uses each workspace's category, language, prompt and recent drafts. Tests cover late follows, retry and restart recovery, a follow removed during generation, isolated reports and review actions, per-workspace reply polling and retention. All 50 backend tests and Ruff passed against isolated PostgreSQL with mocked providers.
+
+**S3.3 verification.** Concurrent additions respect the workspace follow cap. The worker processes bounded batches and gives the least recently served workspace the next turn. Automatic and manual draft attempts share a daily workspace limit. Channels and Videos show retry or resume times. Removing the final eligible follower stops future metadata lookups for the upload. All 54 backend tests, Ruff, frontend lint and static export passed. Limits still need calibration on the release VM.
 
 **Exit check.** Two users following the same source receive independent drafts and counts. Replay, a metadata update and restart preserve one initial set per eligible follower. Late follow skips old uploads. Removing one user during generation leaves the other user's work and lease intact.
 
