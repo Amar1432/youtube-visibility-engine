@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -170,18 +171,24 @@ async def generate_drafts_for_video(
     category = source.category or ""
     source_metadata_text = f"{title}\n{description}"
     app_settings = await get_or_create_app_settings(session, workspace_id)
+    target_count = max(1, min(5, app_settings.suggested_comment_count))
     if workspace_id is not None:
         await session.commit()
 
     error = None
     raw_output = {}
     try:
+        gen_kwargs: dict[str, Any] = {
+            "comment_language": app_settings.comment_language,
+            "custom_prompt": app_settings.custom_generation_prompt,
+        }
+        if target_count < 5:
+            gen_kwargs["max_suggestions"] = target_count
         raw_output = await generate_initial_drafts(
             title,
             category,
             description,
-            comment_language=app_settings.comment_language,
-            custom_prompt=app_settings.custom_generation_prompt,
+            **gen_kwargs,
         )
     except (NebiusOutputError, NebiusError) as exc:
         error = exc
@@ -247,7 +254,7 @@ async def generate_drafts_for_video(
 
     # Batch invalid candidates into at most one replacement request.
     valid_failed = [(t, r) for t, r in failed if t in VALID_TONES]
-    if valid_failed and not work.replacement_used:
+    if len(accepted) < target_count and valid_failed and not work.replacement_used:
         work.replacement_used = True
         await session.commit()
 
@@ -256,7 +263,7 @@ async def generate_drafts_for_video(
                 title=title,
                 category=category,
                 description=description,
-                failed_tones=valid_failed,
+                failed_tones=valid_failed[: target_count - len(accepted)],
                 accepted_texts=[d.text for d in accepted],
                 comment_language=app_settings.comment_language,
                 custom_prompt=app_settings.custom_generation_prompt,
@@ -299,6 +306,7 @@ async def generate_drafts_for_video(
     saved_comments: list[Comment] = []
     if accepted:
         accepted.sort(key=lambda d: d.rank_score, reverse=True)
+        accepted = accepted[:target_count]
         for draft in accepted:
             comment_row = Comment(
                 video_id=video.id,

@@ -20,7 +20,7 @@ This guide covers deploying **YouTube Visibility Engine** on a 1 GB RAM Ubuntu V
 
 ## 2. VM Bootstrap (1 GB RAM)
 
-### 2.1 Add 2 GB Swap (Recommended for Next.js static builds on 1 GB VMs)
+### 2.1 Optional 2 GB Swap for On-VM Source Builds
 
 ```bash
 sudo fallocate -l 2G /swapfile
@@ -156,14 +156,26 @@ For an older private install, remove the legacy bot’s command menu with Telegr
 
 ## 6. First-Time Start & Database Bootstrap
 
-```bash
-cd ~/youtube-visibility-engine
-docker compose up -d db
-docker compose build backend nginx
-docker compose run --rm backend uv run --no-sync alembic upgrade head
-docker compose run --rm backend uv run --no-sync python -m app.setup_admin
-docker compose up -d
+On an amd64 VM, use the images from a successful `main` CI run. In the VM's `.env`, set both image references to the same full commit SHA. Replace the placeholders with the lowercase GitHub owner and repository name and the release commit.
+
+```dotenv
+BACKEND_IMAGE=ghcr.io/<owner>/<repo>-backend:<commit-sha>
+FRONTEND_IMAGE=ghcr.io/<owner>/<repo>-nginx:<commit-sha>
 ```
+
+For private packages, sign in to GHCR with a package reader account using `docker login ghcr.io`. Use the Compose file from the same commit.
+
+```bash
+set -e
+cd ~/youtube-visibility-engine
+docker compose pull
+docker compose up -d --wait --pull never db
+docker compose run --rm --no-deps --pull never backend uv run --no-sync alembic upgrade head
+docker compose run --rm --no-deps --pull never backend uv run --no-sync python -m app.setup_admin
+docker compose up -d --no-build --pull never
+```
+
+For a source build (for example, on an arm64 VM), use a checkout of the release commit and the default local application image names. Replace `docker compose pull` above with `docker compose pull db`, `docker compose build backend`, and `docker compose build nginx` in sequence.
 
 Verify health:
 
@@ -176,25 +188,22 @@ curl -fsS https://your-domain.example/api/health
 
 ## 7. Deploying Updates
 
-1. Sync updated code to the VM (if deploying from macOS via `tar`, pass `COPYFILE_DISABLE=1` to avoid `._*` AppleDouble files):
+Update the checkout and both image references in `.env` to the new release as in section 6. Pull the images while the current release serves traffic. For a source deployment, replace the pull with the two sequential application builds from section 6. Stop the backend before migrating to pause the old scheduler and webhook handlers. If migration fails, keep the backend stopped and follow section 9.
 
 ```bash
-COPYFILE_DISABLE=1 tar -czf - backend/app backend/migrations frontend/app frontend/components frontend/lib | \
-  ssh <vm-user>@<vm-host> 'cd ~/youtube-visibility-engine && tar -xzf -'
-```
-
-2. Stop the backend before upgrading so the old scheduler and Telegram webhook handlers are paused. The upgrade returns unsent legacy schedules to review and keeps any interrupted sends blocked for manual verification. Rebuild, apply migrations, and restart services in order.
-
-```bash
+set -e
 cd ~/youtube-visibility-engine
+docker compose pull backend nginx
 docker compose stop backend
-docker compose build backend nginx
-docker compose run --rm backend uv run --no-sync alembic upgrade head
-docker compose up -d --no-deps backend nginx
-docker compose restart nginx
+docker compose run --rm --no-deps --pull never backend uv run --no-sync alembic upgrade head
+docker compose up -d --no-deps --no-build --pull never backend nginx
+# Refresh Nginx's upstream address if Docker replaced the backend container.
+docker compose exec -T nginx nginx -s reload
 ```
 
-3. Verify:
+For a frontend-only update with the same backend image and schema, pull just `nginx` and run `docker compose up -d --no-deps --no-build --pull never nginx`. The backend can serve requests throughout.
+
+Verify the release:
 
 ```bash
 curl -fsS https://your-domain.example/api/health

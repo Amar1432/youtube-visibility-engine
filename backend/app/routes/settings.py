@@ -42,6 +42,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             auto_reply_enabled=False,
             auto_like_enabled=False,
             comment_language=app_settings.comment_language,
+            suggested_comment_count=app_settings.suggested_comment_count,
             custom_generation_prompt=app_settings.custom_generation_prompt,
             default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
         )
@@ -60,6 +61,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         auto_reply_enabled=False,
         auto_like_enabled=False,
         comment_language=app_settings.comment_language,
+        suggested_comment_count=app_settings.suggested_comment_count,
         custom_generation_prompt=app_settings.custom_generation_prompt,
         default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
     )
@@ -112,6 +114,8 @@ async def update_settings_state(
         app_settings.publish_delay_seconds = payload.publish_delay_seconds
     if payload.comment_language is not None:
         app_settings.comment_language = payload.comment_language
+    if payload.suggested_comment_count is not None:
+        app_settings.suggested_comment_count = payload.suggested_comment_count
     if "custom_generation_prompt" in payload.model_fields_set:
         cleaned_prompt = (payload.custom_generation_prompt or "").strip()
         app_settings.custom_generation_prompt = cleaned_prompt or None

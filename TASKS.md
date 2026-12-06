@@ -5,9 +5,9 @@ The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL
 ## Private MVP deployment progress
 
 - Current milestone: M6 — Deployment and acceptance.
-- Current task: M6.4 — Deploy from the README on the 1 GB Oracle VM and exercise backup/restore and live acceptance checks.
-- Blockers: Requires target Oracle Cloud 1 GB VM, domain DNS/TLS, and live Google/Nebius credentials.
-- Next step: Deploy via Docker Compose on the 1 GB VM using `README.md`, run backup/restore, and execute M6.4 & M6.5 acceptance checks.
+- Current task: M6.4 / M6.5 — Complete live lease-renewal, pending-work restart, and SaaS S6.3 live acceptance on the Oracle 1 GB VM (`youtube-admin`).
+- Blockers: S6.3 live multi-user acceptance requires configuring `SMTP_*` and `SUPPORT_CONTACT`, resolving the two historical `posted` rows on legacy `video_id = 4` before `migrate_legacy_workspace`, and supplying a second consenting test account/bot and controlled test video.
+- Next step: Configure `SMTP_*` and `SUPPORT_CONTACT` on `youtube-admin`, verify WebSub lease renewal and pending-work restart, reconcile legacy `video_id = 4` to migrate `admin` into a workspace, and run S6.3 live two-user acceptance before setting `REGISTRATION_ENABLED=true`.
 
 ## Milestone 1 — Backend foundation and admin access
 
@@ -103,6 +103,7 @@ Goal: Run the complete workflow on the 1 GB Oracle VM.
 - [x] M6.1 — Schedule cleanup of obsolete retry details and policy-required refresh or removal of stored YouTube data. Test retention and disconnect cleanup alongside local review history.
 - [x] M6.2 — Package the static frontend in Nginx and the single-worker backend in its own image. Configure HTTPS and same-origin API/webhook proxying. Run both with private, volume-backed PostgreSQL in three Compose services.
 - [x] M6.3 — Configure GitHub Actions to run checks before building images off-VM. Write the placeholder environment example and README covering DNS, TLS, Google API setup, both callbacks, model verification, migrations, admin setup, Compose startup and database backup/restore.
+  - Deployment build verification: CI reuses the checked static export and packages both images in parallel. Local Docker packaging took 1.6 s for the export and 1.7 s for a cached backend rebuild. Both Dockerfiles built, all 76 exported files matched the Nginx image, and workflow lint, Compose validation, application lint and all 88 backend tests passed. Hosted CI and VM rollout timings are pending.
 - [ ] M6.4 — Deploy from the README and exercise a backup and restore. Verify two live subscriptions, renewal and removal, and one explicitly confirmed post on a controlled test video. Match its saved ID to YouTube.
 - [ ] M6.5 — Run the PRD §9 replay, review and mocked failure cases. On the 1 GB VM, measure idle pickup and receipt-to-ready times, use the queue during a small burst, and restart with pending work.
 

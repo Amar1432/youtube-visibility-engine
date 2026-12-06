@@ -34,6 +34,7 @@ export interface PublishingSettings {
   reply_check_interval_seconds: number;
   publish_delay_seconds: number;
   comment_language: "english" | "hindi" | "hinglish";
+  suggested_comment_count: number;
   custom_generation_prompt: string | null;
   default_generation_prompt: string;
 }

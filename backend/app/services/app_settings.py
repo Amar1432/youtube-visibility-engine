@@ -24,6 +24,7 @@ async def get_or_create_app_settings(
         "auto_reply_enabled": False,
         "auto_like_enabled": False,
         "comment_language": "english",
+        "suggested_comment_count": 5,
     }
     if workspace_id is not None:
         await db.execute(

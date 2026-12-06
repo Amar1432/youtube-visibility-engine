@@ -364,10 +364,26 @@ async def edit_comment(
     return _to_comment_response(revised)
 
 
+async def _discard_other_suggestions(
+    db: AsyncSession, workspace_id: int | None, video_id: int, keep_comment_id: int
+) -> None:
+    """Discard remaining suggested comments for a video once one version is approved."""
+    await db.execute(
+        update(Comment)
+        .where(
+            Comment.workspace_id == workspace_id,
+            Comment.video_id == video_id,
+            Comment.id != keep_comment_id,
+            Comment.state.in_(("pending_review", "approved")),
+        )
+        .values(state="superseded", approved_at=None, approved_text=None)
+    )
+
+
 async def perform_approve_comment(
     db: AsyncSession, comment_id: int, *, workspace_id: int | None = None, commit: bool = True
 ) -> Comment:
-    """Approve one comment version for its video, clearing any other unposted approval."""
+    """Approve one comment version for its video and discard other suggestions."""
     comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state == "approved":
@@ -393,16 +409,7 @@ async def perform_approve_comment(
             detail="; ".join(reasons),
         )
 
-    await db.execute(
-        update(Comment)
-        .where(
-            Comment.workspace_id == workspace_id,
-            Comment.video_id == comment.video_id,
-            Comment.id != comment.id,
-            Comment.state == "approved",
-        )
-        .values(state="pending_review", approved_at=None, approved_text=None)
-    )
+    await _discard_other_suggestions(db, workspace_id, comment.video_id, comment.id)
 
     comment.state = "approved"
     comment.approved_at = datetime.now(UTC)
@@ -784,16 +791,6 @@ async def create_custom_comment(
     if video is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
-    await db.execute(
-        update(Comment)
-        .where(
-            Comment.workspace_id == workspace_id,
-            Comment.video_id == payload.video_id,
-            Comment.state == "approved",
-        )
-        .values(state="pending_review", approved_at=None, approved_text=None)
-    )
-
     custom_comment = Comment(
         workspace_id=workspace_id,
         video_id=payload.video_id,
@@ -810,6 +807,8 @@ async def create_custom_comment(
         approved_text=clean_text,
     )
     db.add(custom_comment)
+    await db.flush()
+    await _discard_other_suggestions(db, workspace_id, payload.video_id, custom_comment.id)
     await db.commit()
     await db.refresh(custom_comment)
     return _to_comment_response(custom_comment)

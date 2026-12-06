@@ -137,18 +137,20 @@ The static export is generated in `frontend/out` and served over HTTPS by Nginx 
    - `https://your-domain.example/webhook`
 
 ### 3. Pull CI Images, Migrate, Bootstrap Admin, and Start Compose
-Images are built by GitHub Actions (`.github/workflows/ci.yml`) after all backend and frontend checks pass. On the VM:
+GitHub Actions packages the checked static export and backend in parallel after checks pass. On an amd64 VM, set `BACKEND_IMAGE=ghcr.io/<owner>/<repo>-backend:<commit-sha>` and `FRONTEND_IMAGE=ghcr.io/<owner>/<repo>-nginx:<commit-sha>` in `.env`, using lowercase package names and the same full SHA from a successful `main` run. Sign in with `docker login ghcr.io` for private packages. For first-time setup, run:
 
 ```bash
-# Set BACKEND_IMAGE and FRONTEND_IMAGE in .env if pulling from GHCR
+set -e
 docker compose pull
-docker compose up -d db
-docker compose run --rm backend uv run --no-sync alembic upgrade head
-docker compose run --rm backend uv run --no-sync python -m app.setup_admin
-docker compose up -d
+docker compose up -d --wait --pull never db
+docker compose run --rm --no-deps --pull never backend uv run --no-sync alembic upgrade head
+docker compose run --rm --no-deps --pull never backend uv run --no-sync python -m app.setup_admin
+docker compose up -d --no-build --pull never
 ```
 
 Verify all three services (`db`, `backend`, `nginx`) are healthy and `https://your-domain.example/api/health` returns `{"status":"ok"}`.
+
+For subsequent releases, pull the new images before pausing the backend for migrations. See the [deployment guide](DEPLOYMENT.md#7-deploying-updates).
 
 ### 4. Database Backup, Restore, Rollback & Incident Recovery
 

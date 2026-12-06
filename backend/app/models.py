@@ -534,6 +534,9 @@ class AppSettings(Base):
     comment_language: Mapped[str] = mapped_column(
         String(16), nullable=False, default="english", server_default="english"
     )
+    suggested_comment_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
     custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

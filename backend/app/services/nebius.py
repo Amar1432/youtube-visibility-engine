@@ -67,11 +67,19 @@ _LANGUAGE_INSTRUCTIONS = {
 def build_system_prompt(
     comment_language: str = "english",
     custom_prompt: str | None = None,
+    max_suggestions: int = 5,
 ) -> str:
     """Build the system prompt from custom or default template plus language directive."""
     base = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
     lang_key = (comment_language or "english").strip().lower()
     lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
+    if 1 <= max_suggestions < 5:
+        noun = "comment" if max_suggestions == 1 else "comments"
+        return (
+            f"{base}\n\n{lang_note}\n\n"
+            f'Count requirement: Return at most {max_suggestions} {noun} in "comments", '
+            "choosing the strongest distinct tones."
+        )
     return f"{base}\n\n{lang_note}"
 
 
@@ -135,10 +143,13 @@ async def generate_initial_drafts(
     client: httpx.AsyncClient | None = None,
     comment_language: str = "english",
     custom_prompt: str | None = None,
+    max_suggestions: int = 5,
 ) -> dict[str, Any]:
     """Request context, drafts, and scores in one initial request per video."""
     metadata = build_untrusted_metadata_payload(title, category, description)
-    system_prompt = build_system_prompt(comment_language, custom_prompt)
+    system_prompt = build_system_prompt(
+        comment_language, custom_prompt, max_suggestions=max_suggestions
+    )
     messages = [
         {"role": "system", "content": system_prompt},
         {

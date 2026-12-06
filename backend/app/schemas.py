@@ -222,6 +222,7 @@ class SettingsResponse(BaseModel):
     auto_reply_enabled: bool
     auto_like_enabled: bool
     comment_language: str
+    suggested_comment_count: int
     custom_generation_prompt: str | None
     default_generation_prompt: str
 
@@ -236,6 +237,7 @@ class SettingsUpdateRequest(BaseModel):
     auto_reply_enabled: bool | None = None
     auto_like_enabled: bool | None = None
     comment_language: Literal["english", "hindi", "hinglish"] | None = None
+    suggested_comment_count: int | None = Field(default=None, ge=1, le=5)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
 
 

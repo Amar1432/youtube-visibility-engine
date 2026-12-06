@@ -35,6 +35,9 @@ export function AutomationSettingsCard({
   const [commentLanguage, setCommentLanguage] = useState<
     "english" | "hindi" | "hinglish"
   >(initialSettings?.comment_language ?? "english");
+  const [suggestedCount, setSuggestedCount] = useState<number>(
+    initialSettings?.suggested_comment_count ?? 5,
+  );
   const [promptText, setPromptText] = useState<string>(
     initialSettings?.custom_generation_prompt ??
       initialSettings?.default_generation_prompt ??
@@ -50,6 +53,7 @@ export function AutomationSettingsCard({
     setPollSeconds(res.reply_check_interval_seconds);
     setDelaySeconds(res.publish_delay_seconds);
     setCommentLanguage(res.comment_language);
+    setSuggestedCount(res.suggested_comment_count ?? 5);
     setPromptText(
       res.custom_generation_prompt ?? res.default_generation_prompt ?? "",
     );
@@ -92,6 +96,7 @@ export function AutomationSettingsCard({
           ),
           publish_delay_seconds: Math.max(30, Math.min(300, delaySeconds)),
           comment_language: commentLanguage,
+          suggested_comment_count: Math.max(1, Math.min(5, suggestedCount)),
           custom_generation_prompt: customPromptPayload,
         }),
       });
@@ -146,7 +151,7 @@ export function AutomationSettingsCard({
         </p>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label className="mb-1 block text-xs font-medium text-muted">
             Comment language
@@ -168,6 +173,28 @@ export function AutomationSettingsCard({
           </select>
           <p className="mt-1 text-xs text-muted">
             Applies to new drafts and regenerated comments.
+          </p>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-muted">
+            Suggested comments (1–5)
+          </label>
+          <input
+            type="number"
+            min={1}
+            max={5}
+            value={suggestedCount}
+            onChange={(e) => {
+              const parsed = Number(e.target.value);
+              setSuggestedCount(
+                Number.isFinite(parsed) ? Math.max(1, Math.min(5, parsed)) : 5,
+              );
+            }}
+            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+          />
+          <p className="mt-1 text-xs text-muted">
+            Maximum draft suggestions generated per video (max 5).
           </p>
         </div>
 

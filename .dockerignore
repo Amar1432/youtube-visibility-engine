@@ -1,0 +1,12 @@
+# The nginx image builds from the repository root.
+**
+!deploy/nginx.conf
+!frontend/
+!frontend/**
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/*.tsbuildinfo
+**/.env*
+**/.DS_Store
+**/._*

@@ -125,7 +125,7 @@ async def test_grouped_reads_approve_edit_and_reject_all_skips_video(
     assert [g["youtube_video_id"] for g in groups] == ["vid_newer", "vid_older"]
     assert [c["id"] for c in groups[0]["comments"]] == [c1_id, c2_id]
 
-    # Approve c1, then approve c2 -> only c2 remains approved
+    # Approve c1 -> discards c2 immediately and leaves only c1 active in queue
     assert (
         await client.post(
             f"/api/comments/{c1_id}/approve", headers={"X-CSRF-Token": csrf}
@@ -135,19 +135,22 @@ async def test_grouped_reads_approve_edit_and_reject_all_skips_video(
         await client.post(
             f"/api/comments/{c2_id}/approve", headers={"X-CSRF-Token": csrf}
         )
-    ).status_code == 200
+    ).status_code == 409
+
+    groups_after = (await client.get("/api/comments")).json()
+    assert [c["id"] for c in groups_after[0]["comments"]] == [c1_id]
 
     async with async_session_factory() as session:
         c1_db = (await session.execute(select(Comment).where(Comment.id == c1_id))).scalar_one()
         c2_db = (await session.execute(select(Comment).where(Comment.id == c2_id))).scalar_one()
-        assert c1_db.state == "pending_review"
-        assert c1_db.approved_at is None
-        assert c2_db.state == "approved"
-        assert c2_db.approved_at is not None
+        assert c1_db.state == "approved"
+        assert c1_db.approved_at is not None
+        assert c2_db.state == "superseded"
+        assert c2_db.approved_at is None
 
     # Edit fails validation on short text
     bad_edit = await client.patch(
-        f"/api/comments/{c2_id}",
+        f"/api/comments/{c1_id}",
         headers={"X-CSRF-Token": csrf},
         json={"text": "Too short"},
     )
@@ -155,7 +158,7 @@ async def test_grouped_reads_approve_edit_and_reject_all_skips_video(
 
     # Valid edit clears prior approval, preserves superseded history, creates new pending_review
     good_edit = await client.patch(
-        f"/api/comments/{c2_id}",
+        f"/api/comments/{c1_id}",
         headers={"X-CSRF-Token": csrf},
         json={
             "text": (
@@ -166,16 +169,11 @@ async def test_grouped_reads_approve_edit_and_reject_all_skips_video(
     )
     assert good_edit.status_code == 200
     edited = good_edit.json()
-    assert edited["id"] != c2_id
+    assert edited["id"] != c1_id
     assert edited["state"] == "pending_review"
     assert edited["approved_at"] is None
 
-    # Reject remaining active alternatives on v_newer -> skips video
-    assert (
-        await client.post(
-            f"/api/comments/{c1_id}/reject", headers={"X-CSRF-Token": csrf}
-        )
-    ).status_code == 200
+    # Reject remaining active alternative on v_newer -> skips video
     assert (
         await client.post(
             f"/api/comments/{edited['id']}/reject", headers={"X-CSRF-Token": csrf}
