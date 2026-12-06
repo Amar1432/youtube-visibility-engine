@@ -1,10 +1,12 @@
 import os
+import secrets
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
@@ -15,13 +17,10 @@ os.environ.setdefault(
         "postgresql+psycopg://amarjeet@localhost:5432/youtube_visibility_engine_test",
     ),
 )
-os.environ.setdefault("JWT_SECRET", "test-secret-key-with-sufficient-length-32")
+os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
 os.environ.setdefault("PUBLIC_BASE_URL", "http://localhost:8000")
 os.environ.setdefault("ENABLE_SCHEDULER", "false")
-os.environ.setdefault(
-    "TOKEN_ENCRYPTION_KEY",
-    "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-)
+os.environ.setdefault("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("GOOGLE_CLIENT_ID", "test-google-client-id")
 os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
 
