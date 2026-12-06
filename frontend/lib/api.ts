@@ -106,6 +106,7 @@ export interface CommentItem {
   created_at: string;
   approved_at: string | null;
   posting_identity: string | null;
+  posting_channel_id: string | null;
   due_at: string | null;
   posted_at: string | null;
   youtube_comment_id: string | null;

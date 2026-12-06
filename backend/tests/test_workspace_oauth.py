@@ -104,7 +104,8 @@ async def test_workspace_state_binds_account_session_and_pkce_and_consumes_once(
     assert not settings["publishing_enabled"]
     assert "access-synthetic-code" not in str(settings)
     toggle = await client.patch("/api/settings", headers=headers, json={"publishing_enabled": True})
-    assert toggle.status_code == 409
+    assert toggle.status_code == 200
+    assert toggle.json()["publishing_enabled"]
 
 
 async def test_expired_denied_and_failed_attempts_cannot_be_replayed(client, monkeypatch):

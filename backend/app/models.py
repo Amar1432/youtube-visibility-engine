@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -334,7 +335,10 @@ class Comment(Base):
         nullable=False,
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_text: Mapped[str | None] = mapped_column(Text)
     confirmed_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    publish_revision: Mapped[int] = mapped_column(Integer, server_default="0")
+    posting_authorization_version: Mapped[UUID | None] = mapped_column()
     posting_channel_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     posting_identity: Mapped[str | None] = mapped_column(String(255), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(
@@ -417,6 +421,7 @@ class OAuthAccount(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), unique=True)
+    authorization_version: Mapped[UUID] = mapped_column(server_default=text("gen_random_uuid()"))
     posting_channel_id: Mapped[str] = mapped_column(String(64), nullable=False)
     posting_channel_name: Mapped[str] = mapped_column(String(255), nullable=False)
     encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)

@@ -189,9 +189,7 @@ async def post_top_level_comment(
             )
         else:
             async with httpx.AsyncClient(timeout=20.0) as owned_client:
-                response = await owned_client.post(
-                    url, headers=headers, params=params, json=body
-                )
+                response = await owned_client.post(url, headers=headers, params=params, json=body)
     except httpx.HTTPError as exc:
         raise YouTubeUncertainError(f"Network/timeout error during publish: {exc}") from exc
 
@@ -216,11 +214,15 @@ async def post_top_level_comment(
             "bad_request", f"YouTube rejected comment publish: HTTP {response.status_code}"
         )
 
-    data = response.json()
-    comment_id = data.get("id")
-    if not comment_id:
-        raise YouTubeUncertainError("YouTube response missing comment ID")
-    return str(comment_id)
+    try:
+        comment_id = response.json()["snippet"]["topLevelComment"]["id"]
+        if not isinstance(comment_id, str) or not 0 < len(comment_id) <= 128:
+            raise ValueError("Invalid comment ID")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise YouTubeUncertainError(
+            "YouTube response missing a valid top-level comment ID"
+        ) from exc
+    return comment_id
 
 
 async def rate_video(

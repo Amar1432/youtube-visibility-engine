@@ -11,6 +11,15 @@ import {
 import { Badge, Button, Card, Input } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
+interface PublishPreview {
+  confirmation: string;
+  text: string;
+  youtube_video_id: string;
+  video_title: string | null;
+  posting_channel_id: string;
+  posting_channel_name: string;
+}
+
 function commentTone(state: string) {
   if (state === "approved" || state === "posted") return "success" as const;
   if (state === "scheduled" || state === "publishing") return "warning" as const;
@@ -30,7 +39,9 @@ export default function QueuePage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
 
-  const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [preview, setPreview] = useState<
+    (PublishPreview & { commentId: number }) | null
+  >(null);
   const [delaySeconds, setDelaySeconds] = useState(60);
 
   const [recoveryCommentId, setRecoveryCommentId] = useState<number | null>(
@@ -111,17 +122,39 @@ export default function QueuePage() {
     }
   }
 
+  async function handlePreviewPublish(commentId: number) {
+    setBusyId(commentId);
+    setError(null);
+    setPreview(null);
+    try {
+      const response = await apiFetch<PublishPreview>(
+        `/api/comments/${commentId}/publish-preview`,
+      );
+      setDelaySeconds(pubSettings?.publish_delay_seconds ?? 60);
+      setPreview({ ...response, commentId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to prepare publish");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleConfirmPublish(commentId: number) {
+    if (preview?.commentId !== commentId) return;
     setBusyId(commentId);
     setError(null);
     try {
       await apiFetch<CommentItem>(`/api/comments/${commentId}/publish`, {
         method: "POST",
-        body: JSON.stringify({ delay_seconds: delaySeconds }),
+        body: JSON.stringify({
+          delay_seconds: delaySeconds,
+          confirmation: preview.confirmation,
+        }),
       });
-      setConfirmingId(null);
+      setPreview(null);
       await loadQueue();
     } catch (err) {
+      setPreview(null);
       setError(err instanceof Error ? err.message : "Failed to schedule publish");
     } finally {
       setBusyId(null);
@@ -252,7 +285,8 @@ export default function QueuePage() {
               <div className="space-y-3">
                 {group.comments.map((c) => {
                   const isEditing = editingId === c.id;
-                  const isConfirming = confirmingId === c.id;
+                  const confirmation =
+                    preview?.commentId === c.id && c.state === "approved" ? preview : null;
                   const isRecovering = recoveryCommentId === c.id;
                   const isBusy = busyId === c.id;
                   const isLocked = [
@@ -386,7 +420,7 @@ export default function QueuePage() {
                                     ? "Schedule publish"
                                     : "Connect & enable YouTube publishing in Settings first"
                                 }
-                                onClick={() => setConfirmingId(c.id)}
+                                onClick={() => handlePreviewPublish(c.id)}
                               >
                                 Publish
                               </Button>
@@ -443,21 +477,28 @@ export default function QueuePage() {
                         )}
                       </div>
 
-                      {isConfirming && (
+                      {confirmation && (
                         <div className="rounded-lg border border-border bg-surface p-4 space-y-3">
                           <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                             Confirm YouTube Publish
                           </p>
                           <p className="text-sm">
                             <strong>Video:</strong>{" "}
-                            {group.title || group.youtube_video_id}
+                            <a
+                              href={`https://www.youtube.com/watch?v=${confirmation.youtube_video_id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="underline underline-offset-4"
+                            >
+                              {confirmation.video_title || confirmation.youtube_video_id}
+                            </a>
                           </p>
                           <p className="text-sm">
                             <strong>Posting as:</strong>{" "}
-                            {pubSettings?.posting_channel_name}
+                            {confirmation.posting_channel_name} ({confirmation.posting_channel_id})
                           </p>
-                          <p className="text-sm">
-                            <strong>Exact text:</strong> {c.text}
+                          <p className="whitespace-pre-wrap text-sm">
+                            <strong>Exact text:</strong> {confirmation.text}
                           </p>
                           <div className="flex flex-wrap items-center gap-3">
                             <label className="text-xs text-muted">
@@ -474,14 +515,14 @@ export default function QueuePage() {
                               className="w-28"
                             />
                             <Button
-                              disabled={isBusy}
+                              disabled={isBusy || !Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 300}
                               onClick={() => handleConfirmPublish(c.id)}
                             >
                               Confirm & Schedule
                             </Button>
                             <Button
                               variant="outline"
-                              onClick={() => setConfirmingId(null)}
+                              onClick={() => setPreview(null)}
                             >
                               Cancel
                             </Button>
@@ -493,6 +534,9 @@ export default function QueuePage() {
                         <div className="rounded-lg border border-red-500/40 bg-surface p-4 space-y-3">
                           <p className="text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
                             Manual Recovery for Uncertain Send
+                          </p>
+                          <p className="text-xs text-muted">
+                            Check {c.posting_identity || c.posting_channel_id || "the original posting channel"} on this video before resolving.
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             <Input

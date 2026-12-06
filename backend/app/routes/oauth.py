@@ -1,11 +1,12 @@
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import uuid4
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import WorkspaceRead, WorkspaceWrite, get_authenticated_user, get_workspace_scope
 from app.config import get_settings
 from app.db import get_db
-from app.models import Comment, OAuthAccount, User, YouTubeOAuthAttempt
+from app.models import OAuthAccount, User, YouTubeOAuthAttempt
 from app.schemas import StatusResponse
 from app.security import decode_access_token, token_digest
 from app.services.oauth import (
@@ -25,6 +26,7 @@ from app.services.oauth import (
     fetch_authorized_channel,
     revoke_google_token,
 )
+from app.services.publishing import cancel_pending_posts, lock_posting_identity, lock_publish_scope
 
 router = APIRouter(prefix="/oauth/youtube", tags=["oauth"])
 _NO_CACHE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -117,25 +119,6 @@ async def _lock_attempt(
     )
 
 
-async def _cancel_scheduled(db: AsyncSession, workspace_id: int | None, reason: str) -> None:
-    await db.execute(
-        update(Comment)
-        .where(
-            Comment.workspace_id == workspace_id,
-            Comment.state == "scheduled",
-            Comment.in_flight_at.is_(None),
-        )
-        .values(
-            state="approved",
-            due_at=None,
-            confirmed_text=None,
-            posting_channel_id=None,
-            posting_identity=None,
-            last_error=reason,
-        )
-    )
-
-
 @router.get("/callback")
 async def oauth_callback(
     request: Request,
@@ -185,13 +168,8 @@ async def oauth_callback(
     if await _lock_attempt(db, user_id, workspace_id, state_digest, session_digest) is None:
         return _settings_result("invalid")
 
-    await db.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtext("youtube posting channel"), func.hashtext(channel_id)
-            )
-        )
-    )
+    await lock_publish_scope(db, workspace_id)
+    await lock_posting_identity(db, channel_id)
     claimed_elsewhere = await db.scalar(
         select(OAuthAccount.id)
         .where(
@@ -214,7 +192,7 @@ async def oauth_callback(
     ):
         return _settings_result("offline_required")
     if reset_confirmation:
-        await _cancel_scheduled(
+        await cancel_pending_posts(
             db, workspace_id, "YouTube authorization changed. Confirm Publish again."
         )
 
@@ -229,6 +207,7 @@ async def oauth_callback(
         account.publishing_enabled = False
     if changed or enc_refresh is not None:
         account.encrypted_refresh_token = enc_refresh
+    account.authorization_version = uuid4()
     account.posting_channel_id = channel_id
     account.posting_channel_name = channel_name
     account.encrypted_access_token = enc_access
@@ -252,8 +231,9 @@ async def disconnect_oauth(
 ) -> StatusResponse:
     """Disconnect the owner's credentials and revoke the grant where possible."""
     await _lock_owner(db, user.id)
+    await lock_publish_scope(db, workspace_id)
     await db.execute(delete(YouTubeOAuthAttempt).where(YouTubeOAuthAttempt.user_id == user.id))
-    await _cancel_scheduled(db, workspace_id, "YouTube publishing account disconnected")
+    await cancel_pending_posts(db, workspace_id, "YouTube publishing account disconnected")
     account = await db.scalar(
         select(OAuthAccount)
         .where(OAuthAccount.workspace_id == workspace_id)

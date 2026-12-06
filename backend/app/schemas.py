@@ -162,6 +162,7 @@ class CommentResponse(BaseModel):
     created_at: datetime
     approved_at: datetime | None
     posting_identity: str | None
+    posting_channel_id: str | None = None
     due_at: datetime | None
     posted_at: datetime | None
     youtube_comment_id: str | None
@@ -238,10 +239,20 @@ class SettingsUpdateRequest(BaseModel):
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
 
 
+class PublishPreviewResponse(BaseModel):
+    confirmation: str
+    text: str
+    youtube_video_id: str
+    video_title: str | None
+    posting_channel_id: str
+    posting_channel_name: str
+
+
 class PublishCommentRequest(BaseModel):
     """Explicit confirmation to schedule an approved comment for publishing."""
 
     delay_seconds: int = Field(default=60, ge=30, le=300)
+    confirmation: str | None = Field(default=None, max_length=2048)
 
 
 class RecoverCommentRequest(BaseModel):

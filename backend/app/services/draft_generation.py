@@ -353,6 +353,7 @@ async def generate_drafts_for_video(
                         sched_now = datetime.now(UTC)
                         best.state = "scheduled"
                         best.approved_at = sched_now
+                        best.approved_text = best.text
                         best.confirmed_text = best.text
                         best.posting_channel_id = account.posting_channel_id
                         best.posting_identity = account.posting_channel_name

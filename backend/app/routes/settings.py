@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -12,7 +13,11 @@ from app.models import OAuthAccount
 from app.schemas import SettingsResponse, SettingsUpdateRequest
 from app.services.app_settings import get_or_create_app_settings
 from app.services.nebius import DEFAULT_SYSTEM_PROMPT
-from app.services.publishing import count_daily_capacity_used
+from app.services.publishing import (
+    cancel_pending_posts,
+    count_daily_capacity_used,
+    lock_publish_scope,
+)
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -41,9 +46,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
         )
 
-    used = await count_daily_capacity_used(
-        db, account.posting_channel_id, workspace_id=workspace_id
-    )
+    used = await count_daily_capacity_used(db, account.posting_channel_id)
     return SettingsResponse(
         connected=True,
         posting_channel_id=account.posting_channel_id,
@@ -80,13 +83,12 @@ async def update_settings_state(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettingsResponse:
     """Update publishing switch, automation toggles, or polling/delay intervals."""
-    if workspace_id is not None and (
-        payload.publishing_enabled or payload.auto_reply_enabled or payload.auto_like_enabled
-    ):
+    if workspace_id is not None and (payload.auto_reply_enabled or payload.auto_like_enabled):
         raise HTTPException(status_code=409, detail="This setting is unavailable")
     app_settings = await get_or_create_app_settings(db, workspace_id)
 
     if payload.publishing_enabled is not None:
+        await lock_publish_scope(db, workspace_id)
         account = await db.scalar(
             select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
         )
@@ -95,6 +97,11 @@ async def update_settings_state(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Connect a YouTube publishing account before enabling publishing",
             )
+        if account.publishing_enabled and not payload.publishing_enabled:
+            await cancel_pending_posts(
+                db, workspace_id, "Publishing disabled. Confirm Publish again."
+            )
+            account.authorization_version = uuid4()
         account.publishing_enabled = payload.publishing_enabled
 
     if payload.reply_polling_enabled is not None:

@@ -323,9 +323,9 @@ async def process_pending_videos() -> int:
                     await generate_drafts_for_video(session, video_id)
                 processed += 1
 
-            async with async_session_factory() as session:
-                await recover_interrupted_in_flight(session)
-                processed += await dispatch_due_comments(session)
+        async with async_session_factory() as session:
+            await recover_interrupted_in_flight(session, include_legacy=not migrated)
+            processed += await dispatch_due_comments(session, include_legacy=not migrated)
     return processed
 
 

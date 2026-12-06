@@ -171,7 +171,7 @@ export default function SettingsPage() {
               </div>
               <Button
                 variant={settings.publishing_enabled ? "primary" : "outline"}
-                disabled={busy || (profile?.workspace_id != null && !settings.publishing_enabled)}
+                disabled={busy}
                 onClick={togglePublishing}
               >
                 {settings.publishing_enabled

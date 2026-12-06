@@ -218,7 +218,11 @@ async def revoke_google_token(
 
 
 async def get_valid_access_token(
-    db: AsyncSession, account: OAuthAccount, *, workspace_id: int | None = None
+    db: AsyncSession,
+    account: OAuthAccount,
+    *,
+    workspace_id: int | None = None,
+    commit: bool = True,
 ) -> str:
     """Refresh only the current credentials for the expected workspace and identity."""
     channel_id = account.posting_channel_id
@@ -235,7 +239,8 @@ async def get_valid_access_token(
     if account.token_expires_at is None or account.token_expires_at > now + timedelta(seconds=60):
         token = decrypt_token(account.encrypted_access_token)
         # Release the credential row before the caller makes a provider request.
-        await db.commit()
+        if commit:
+            await db.commit()
         return token
 
     if not account.encrypted_refresh_token:
@@ -247,5 +252,6 @@ async def get_valid_access_token(
     if tokens.refresh_token:
         account.encrypted_refresh_token = encrypt_token(tokens.refresh_token)
     account.token_expires_at = tokens.expires_at
-    await db.commit()
+    if commit:
+        await db.commit()
     return tokens.access_token

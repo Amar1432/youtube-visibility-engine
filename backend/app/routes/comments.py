@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, func, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,12 +30,22 @@ from app.schemas import (
     CommentResponse,
     CustomCommentCreate,
     PublishCommentRequest,
+    PublishPreviewResponse,
     RecoverCommentRequest,
 )
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
-from app.services.publishing import count_daily_capacity_used
+from app.services.publishing import (
+    active_source,
+    count_daily_capacity_used,
+    create_publish_confirmation,
+    lock_posting_identity,
+    lock_publish_scope,
+    matches_publish_confirmation,
+    reserved_video,
+    reset_to_approved,
+)
 from app.services.replies import sync_comment_replies
 from app.services.workspace_videos import (
     generation_resumes_at,
@@ -91,6 +101,7 @@ def _to_comment_response(c: Comment) -> CommentResponse:
         created_at=c.created_at,
         approved_at=c.approved_at,
         posting_identity=c.posting_identity,
+        posting_channel_id=c.posting_channel_id,
         due_at=c.due_at,
         posted_at=c.posted_at,
         youtube_comment_id=c.youtube_comment_id,
@@ -386,11 +397,12 @@ async def perform_approve_comment(
             Comment.id != comment.id,
             Comment.state == "approved",
         )
-        .values(state="pending_review", approved_at=None)
+        .values(state="pending_review", approved_at=None, approved_text=None)
     )
 
     comment.state = "approved"
     comment.approved_at = datetime.now(UTC)
+    comment.approved_text = comment.text
     await db.commit()
     await db.refresh(comment)
     return comment
@@ -571,86 +583,93 @@ async def regenerate_comment(
     return _to_comment_response(new_comment)
 
 
+async def _publish_target(
+    db: AsyncSession, comment_id: int, workspace_id: int | None, *, lock: bool
+) -> tuple[Comment, OAuthAccount]:
+    if lock:
+        await lock_publish_scope(db, workspace_id)
+        comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
+    else:
+        comment = await _get_owned_comment(db, comment_id, workspace_id)
+
+    account_query = select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+    account = await db.scalar(account_query)
+    if account is None:
+        raise HTTPException(
+            status_code=400, detail="Connect a YouTube publishing account in Settings first"
+        )
+    if lock:
+        await lock_posting_identity(db, account.posting_channel_id)
+        account = await db.scalar(
+            account_query.with_for_update().execution_options(populate_existing=True)
+        )
+    if account is None or not account.publishing_enabled:
+        raise HTTPException(status_code=400, detail="Enable YouTube publishing in Settings first")
+    if not await active_source(db, comment.video, workspace_id):
+        raise HTTPException(status_code=409, detail="Source channel has been removed")
+    if (
+        comment.state != "approved"
+        or comment.approved_at is None
+        or (workspace_id is not None and comment.approved_text != comment.text)
+    ):
+        raise HTTPException(status_code=409, detail="Approve the current draft before publishing")
+    if await reserved_video(db, comment, account.posting_channel_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A post or reservation already exists for this workspace or posting channel",
+        )
+    return comment, account
+
+
+@router.get("/{comment_id}/publish-preview", response_model=PublishPreviewResponse)
+async def preview_publish_comment(
+    comment_id: int,
+    response: Response,
+    workspace_id: WorkspaceRead,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PublishPreviewResponse:
+    """Show the exact approved draft, video and posting identity before confirmation."""
+    comment, account = await _publish_target(db, comment_id, workspace_id, lock=False)
+    response.headers["Cache-Control"] = "no-store"
+    return PublishPreviewResponse(
+        confirmation=create_publish_confirmation(comment, account),
+        text=comment.text,
+        youtube_video_id=comment.video.youtube_video_id,
+        video_title=comment.video.title,
+        posting_channel_id=account.posting_channel_id,
+        posting_channel_name=account.posting_channel_name,
+    )
+
+
 async def perform_publish_comment(
     db: AsyncSession,
     comment_id: int,
     delay_seconds: int = 60,
     *,
     workspace_id: int | None = None,
+    confirmation: str | None = None,
 ) -> Comment:
-    """Confirm and schedule one approved comment version with a 30-300s delay."""
-    comment = await _get_owned_comment(db, comment_id, workspace_id)
-    if workspace_id is not None:
-        raise HTTPException(status_code=409, detail="Workspace publishing is unavailable")
-
-    # Lock video and OAuth account rows to serialize capacity & double-click races.
-    video = (
-        await db.execute(
-            select(Video)
-            .options(selectinload(Video.channel))
-            .where(Video.id == comment.video_id)
-            .with_for_update()
-        )
-    ).scalar_one()
-    await db.refresh(comment)
-    account = (
-        await db.execute(
-            select(OAuthAccount)
-            .where(OAuthAccount.workspace_id.is_(None))
-            .limit(1)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-
-    if account is None:
+    """Reserve capacity and schedule the exact approved version for delayed dispatch."""
+    comment, account = await _publish_target(db, comment_id, workspace_id, lock=True)
+    if (workspace_id is not None or confirmation is not None) and (
+        not confirmation or not matches_publish_confirmation(confirmation, comment, account)
+    ):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Connect a YouTube publishing account in Settings first",
+            status_code=409, detail="Publish confirmation changed or expired. Open Publish again."
         )
-    if not account.publishing_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Enable YouTube publishing in Settings first",
-        )
-    if not video.channel.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Source channel has been removed",
-        )
-    if comment.state != "approved" or comment.approved_at is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Only an approved draft can be published (current state: '{comment.state}')",
-        )
-
-    existing_active_post = (
-        await db.execute(
-            select(Comment.id).where(
-                Comment.workspace_id.is_(None),
-                Comment.video_id == video.id,
-                Comment.state.in_(("scheduled", "publishing", "uncertain")),
-            )
-        )
-    ).first()
-    if existing_active_post is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Another comment is already scheduled, in-flight, or uncertain for this video",
-        )
-
-    settings = get_settings()
     due_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
     used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
-    if used >= settings.daily_publish_limit:
+    if used >= get_settings().daily_publish_limit:
         raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Daily publishing limit reached; draft remains approved",
+            status_code=429, detail="Daily publishing limit reached. Draft remains approved."
         )
 
     comment.state = "scheduled"
+    comment.publish_revision += 1
     comment.confirmed_text = comment.text
     comment.posting_channel_id = account.posting_channel_id
     comment.posting_identity = account.posting_channel_name
+    comment.posting_authorization_version = account.authorization_version
     comment.due_at = due_at
     comment.last_error = None
     await db.commit()
@@ -665,10 +684,14 @@ async def publish_comment(
     workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
-    """Confirm and schedule one approved comment version with a 30-300s delay."""
+    """Confirm and schedule one approved comment version with a 30–300 second delay."""
     return _to_comment_response(
         await perform_publish_comment(
-            db, comment_id, delay_seconds=payload.delay_seconds, workspace_id=workspace_id
+            db,
+            comment_id,
+            delay_seconds=payload.delay_seconds,
+            workspace_id=workspace_id,
+            confirmation=payload.confirmation,
         )
     )
 
@@ -680,6 +703,7 @@ async def cancel_scheduled_comment(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Withdraw a scheduled post before dispatch, returning it to approved."""
+    await lock_publish_scope(db, workspace_id)
     comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state != "scheduled":
@@ -688,12 +712,11 @@ async def cancel_scheduled_comment(
             detail=f"Only a scheduled post can be cancelled (current state: '{comment.state}')",
         )
 
-    comment.state = "approved"
-    comment.due_at = None
-    comment.confirmed_text = None
-    comment.posting_channel_id = None
-    comment.posting_identity = None
-    comment.last_error = None
+    if comment.in_flight_at is not None:
+        raise HTTPException(
+            status_code=409, detail="Verify this send on YouTube before clearing it"
+        )
+    reset_to_approved(comment)
     await db.commit()
     await db.refresh(comment)
     return _to_comment_response(comment)
@@ -707,6 +730,7 @@ async def recover_uncertain_comment(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Manually resolve an uncertain send after verifying on YouTube."""
+    await lock_publish_scope(db, workspace_id)
     comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
 
     if comment.state != "uncertain":
@@ -715,6 +739,8 @@ async def recover_uncertain_comment(
             detail=f"Only an uncertain send can be manually recovered (state: '{comment.state}')",
         )
 
+    if comment.posting_channel_id:
+        await lock_posting_identity(db, comment.posting_channel_id)
     if payload.outcome == "verified_posted":
         yt_id = (payload.youtube_comment_id or "").strip()
         if not yt_id:
@@ -724,16 +750,10 @@ async def recover_uncertain_comment(
             )
         comment.state = "posted"
         comment.youtube_comment_id = yt_id
-        comment.posted_at = datetime.now(UTC)
+        comment.posted_at = comment.in_flight_at or datetime.now(UTC)
         comment.last_error = None
     elif payload.outcome == "confirmed_not_sent":
-        comment.state = "approved"
-        comment.due_at = None
-        comment.in_flight_at = None
-        comment.confirmed_text = None
-        comment.posting_channel_id = None
-        comment.posting_identity = None
-        comment.last_error = "Confirmed non-delivery; fresh Publish confirmation required"
+        reset_to_approved(comment, "Confirmed non-delivery. Confirm Publish again.")
     else:
         comment.last_error = "Inconclusive verification; send remains blocked"
 
@@ -767,7 +787,7 @@ async def create_custom_comment(
             Comment.video_id == payload.video_id,
             Comment.state == "approved",
         )
-        .values(state="pending_review", approved_at=None)
+        .values(state="pending_review", approved_at=None, approved_text=None)
     )
 
     custom_comment = Comment(
@@ -783,6 +803,7 @@ async def create_custom_comment(
         state="approved",
         is_initial=False,
         approved_at=datetime.now(UTC),
+        approved_text=clean_text,
     )
     db.add(custom_comment)
     await db.commit()

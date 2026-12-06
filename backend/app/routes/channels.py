@@ -18,6 +18,7 @@ from app.schemas import (
     StatusResponse,
     SubscriptionResponse,
 )
+from app.services.publishing import lock_publish_scope
 from app.services.subscriptions import lock_channel, send_hub_request, stage_hub_request
 from app.services.youtube import (
     YouTubeAPIError,
@@ -248,6 +249,7 @@ async def _cancel_channel_posts(db: AsyncSession, channel_id: int, workspace_id:
             Comment.workspace_id == workspace_id,
             Comment.video_id.in_(video_ids),
             Comment.state == "scheduled",
+            Comment.in_flight_at.is_(None),
         )
         .values(
             state="approved",
@@ -255,6 +257,7 @@ async def _cancel_channel_posts(db: AsyncSession, channel_id: int, workspace_id:
             confirmed_text=None,
             posting_channel_id=None,
             posting_identity=None,
+            posting_authorization_version=None,
             last_error="Source channel removed",
         )
     )
@@ -304,6 +307,7 @@ async def delete_channel(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StatusResponse:
     """Deactivate a monitored channel immediately and request WebSub unsubscription."""
+    await lock_publish_scope(db, workspace_id)
     channel = await lock_channel(db, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
