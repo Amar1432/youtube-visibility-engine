@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4.2 is complete. Next is S4.3, publishing concurrency and recovery acceptance. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. Next is S5.1, workspace Telegram bot setup and private chat pairing. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -91,11 +91,13 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 - [x] S4.1 Bind OAuth start, callback, refresh, replacement and revocation to workspace and session as applicable. Reject replay, mismatched state and conflicting posting-channel bindings. Show connection failures and the selected identity in Settings.
 - [x] S4.2 Replace global video reservations with workspace/video and identity/video enforcement. Count reservations and posts for the actual posting channel across reconnects and midnight. Carry workspace, exact version and identity through confirmation, dispatch and manual recovery.
-- [ ] S4.3 Test concurrent confirmations, identity swaps, cancellation, cap exhaustion, uncertain sends and re-linking. Recheck pending sends on disconnect or source removal and preserve other users' scheduled work.
+- [x] S4.3 Test concurrent confirmations, identity swaps, cancellation, cap exhaustion, uncertain sends and re-linking. Recheck pending sends on disconnect or source removal and preserve other users' scheduled work.
 
 **S4.1 verification.** Google consent is bound to the signed-in workspace and app session using expiring, one-use state and PKCE. Tests cover replay, expired state, competing channel claims, scoped refresh, replacement, logout and disconnect during a callback. Settings shows the selected channel and connection errors. All 61 backend tests, Ruff, frontend lint and static export passed with mocked Google responses. Live consent and revocation remain release checks.
 
 **S4.2 verification.** Approval records the text. Publish shows the destination and posting channel and requires a short-lived confirmation tied to that approval and OAuth connection. Two workspaces can post once each to the same video with distinct identities. Reservations and the Asia/Kolkata daily cap follow the posting channel across workspace changes. The worker records an in-flight marker before calling YouTube and keeps interrupted sends blocked for owner recovery. All 67 backend tests, Ruff, frontend lint and static export passed with mocked YouTube writes. [YouTube comment response](https://developers.google.com/youtube/data/reference/rest/v3/commentThreads)
+
+**S4.3 verification.** Concurrent confirmations respect the daily posting cap. Cancelling releases the reservation and requires a fresh confirmation. Disconnecting or unfollowing after the worker records an in-flight marker prevents the pending write and preserves the other workspace’s schedule. A timed-out send keeps its original identity reserved through account swaps and relinking until its owner resolves it. Successful and manually verified posts close only the owner’s alternatives. The suite passed with mocked Google, YouTube and WebSub calls. Live publishing remains a release check.
 
 **Exit check.** Approving creates zero writes. Two users with distinct posting identities can each confirm once on one video. Repeated clicks and worker restarts cannot resend. An uncertain send stays blocked for reconciliation.
 

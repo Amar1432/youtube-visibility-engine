@@ -21,11 +21,13 @@ from app.models import (
     WorkspaceVideo,
 )
 from app.routes.analytics import get_kolkata_period_bounds
+from app.services import publishing
 from app.services.oauth import encrypt_token
 from app.services.publishing import count_daily_capacity_used
 from app.services.youtube import YouTubeUncertainError, post_top_level_comment
 from tests.test_shared_websub import setup_workspaces
 from tests.test_workspace_api import sign_in
+from tests.test_workspace_oauth import OAUTH, complete, mock_google, start
 from tests.test_workspace_processing import DRAFT_TEXT
 from tests.test_workspace_schema import draft
 
@@ -329,3 +331,211 @@ async def test_overdue_reservation_checks_capacity_on_dispatch_day(client, monke
         pending = await db.get(Comment, scheduled)
         assert pending.state == "approved"
         assert "Daily publishing limit" in pending.last_error
+
+
+async def test_concurrent_workspace_confirmations_reserve_capacity_and_cancel(client, monkeypatch):
+    (first, second), _ = await seed_queue(video_count=2)
+    headers = await sign_in(client, username="legacy")
+    monkeypatch.setattr(get_settings(), "daily_publish_limit", 1)
+    previews = [await approve_and_preview(client, row, headers) for row in (first, second)]
+    contenders = [(first, previews[0]), (first, previews[0]), (second, previews[1])]
+    results = await asyncio.gather(
+        *(confirm(client, row, headers, preview) for row, preview in contenders)
+    )
+    assert sum(result.status_code == 200 for result in results) == 1
+    assert all(result.status_code in (200, 409, 429) for result in results)
+    winner = next(result.json() for result in results if result.status_code == 200)
+    winning_id = winner["id"]
+    winning_preview = previews[(first, second).index(winning_id)]
+    other_id = second if winning_id == first else first
+    async with async_session_factory() as db:
+        due_at = datetime.fromisoformat(winner["due_at"])
+        assert await count_daily_capacity_used(db, "UC_POSTER_0", now_utc=due_at) == 1
+    assert (
+        await client.post(f"/api/comments/{winning_id}/cancel", headers=headers)
+    ).status_code == 200
+    response = await confirm(client, winning_id, headers, winning_preview)
+    assert response.status_code == 409
+    preview = await approve_and_preview(client, other_id, headers)
+    assert (await confirm(client, other_id, headers, preview)).status_code == 200
+
+
+@pytest.mark.parametrize("action", ["disconnect", "unfollow"])
+async def test_publish_rechecks_owner_after_in_flight_marker(client, monkeypatch, action):
+    (first, queued), (second, _) = await seed_queue(video_count=2)
+    first_headers = await sign_in(client, username="legacy")
+    _, revoke = mock_google(monkeypatch)
+    hub = AsyncMock()
+    monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", hub)
+    post = AsyncMock(return_value="surviving-post")
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
+    claimed = asyncio.Event()
+    resume = asyncio.Event()
+    send = publishing._send_claimed_comment
+
+    async def pause_after_marker(db, comment_id, workspace_id, video_id, marker):
+        if comment_id == first:
+            claimed.set()
+            await resume.wait()
+        return await send(db, comment_id, workspace_id, video_id, marker)
+
+    monkeypatch.setattr(publishing, "_send_claimed_comment", pause_after_marker)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        second_headers = await sign_in(other, email="new@example.test")
+        for api, row, headers in (
+            (client, first, first_headers),
+            (client, queued, first_headers),
+            (other, second, second_headers),
+        ):
+            preview = await approve_and_preview(api, row, headers)
+            assert (await confirm(api, row, headers, preview)).status_code == 200
+        await make_due(first, second)
+        worker = asyncio.create_task(process_pending_videos())
+        try:
+            await asyncio.wait_for(claimed.wait(), timeout=5)
+            async with async_session_factory() as db:
+                assert (await db.get(Comment, first)).state == "publishing"
+            if action == "disconnect":
+                result = await client.delete(OAUTH, headers=first_headers)
+                revoke.assert_awaited_once_with("synthetic-access-0")
+            else:
+                [channel] = (await client.get("/api/channels")).json()
+                result = await client.delete(
+                    f"/api/channels/{channel['id']}", headers=first_headers
+                )
+                revoke.assert_not_awaited()
+                assert len((await other.get("/api/channels")).json()) == 1
+                assert all(call.args[1] != "unsubscribe" for call in hub.await_args_list)
+            assert result.status_code == 200, result.text
+            async with async_session_factory() as db:
+                assert (await db.get(Comment, queued)).state == "approved"
+                assert (await db.get(Comment, queued)).confirmed_text is None
+                assert (await db.get(Comment, second)).state == "scheduled"
+            post.assert_not_awaited()
+        finally:
+            resume.set()
+            result_count = await asyncio.wait_for(worker, timeout=5)
+
+        assert result_count == 1
+        post.assert_awaited_once_with(
+            access_token="synthetic-access-1",
+            youtube_video_id="upload-0",
+            text=DRAFT_TEXT,
+        )
+        async with async_session_factory() as db:
+            cancelled = await db.get(Comment, first)
+            assert cancelled.state == "approved"
+            assert cancelled.in_flight_at is None and cancelled.posting_channel_id is None
+            assert (await db.get(Comment, second)).state == "posted"
+
+
+async def connect_channel(api, headers, code):
+    [state] = (await start(api, headers))["state"]
+    response = await complete(api, state, code=code)
+    assert response.headers["location"] == "/settings?oauth=connected"
+    settings = (await api.get("/api/settings")).json()
+    assert settings["posting_channel_id"] == f"UC_{code}"
+    assert not settings["publishing_enabled"]
+    enabled = await api.patch("/api/settings", headers=headers, json={"publishing_enabled": True})
+    assert enabled.status_code == 200, enabled.text
+
+
+async def test_uncertain_timeout_follows_original_identity_through_account_swap(
+    client, monkeypatch
+):
+    (first, queued), (second, _) = await seed_queue(video_count=2)
+    first_headers = await sign_in(client, username="legacy")
+    mock_google(monkeypatch)
+    post = AsyncMock(side_effect=[YouTubeUncertainError("synthetic timeout"), "verified-retry"])
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
+    for row in (first, queued):
+        preview = await approve_and_preview(client, row, first_headers)
+        assert (await confirm(client, row, first_headers, preview)).status_code == 200
+    await make_due(first)
+    assert await process_pending_videos() == 1
+    assert await process_pending_videos() == 0
+    post.assert_awaited_once()
+
+    await connect_channel(client, first_headers, "replacement")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        second_headers = await sign_in(other, email="new@example.test")
+        await connect_channel(other, second_headers, "POSTER_0")
+        recover_path = f"/api/comments/{first}/recover"
+        approve = await other.post(f"/api/comments/{second}/approve", headers=second_headers)
+        assert approve.status_code == 200
+        assert (await other.get(f"/api/comments/{second}/publish-preview")).status_code == 409
+        assert (await client.get(f"/api/comments/{first}/publish-preview")).status_code == 409
+        async with async_session_factory() as db:
+            assert (await db.get(Comment, queued)).state == "approved"
+            uncertain = await db.get(Comment, first)
+            assert uncertain.state == "uncertain"
+            assert uncertain.posting_channel_id == "UC_POSTER_0"
+            assert uncertain.confirmed_text == DRAFT_TEXT
+        body = {"outcome": "confirmed_not_sent"}
+        assert (
+            await other.post(recover_path, headers=second_headers, json=body)
+        ).status_code == 404
+        inconclusive = await client.post(
+            recover_path,
+            headers=first_headers,
+            json={"outcome": "inconclusive"},
+        )
+        assert inconclusive.json()["state"] == "uncertain"
+        released = await client.post(recover_path, headers=first_headers, json=body)
+        assert released.json()["state"] == "approved"
+
+        preview = await approve_and_preview(other, second, second_headers)
+        assert (await confirm(other, second, second_headers, preview)).status_code == 200
+        await make_due(second)
+        assert await process_pending_videos() == 1
+        assert post.await_args.kwargs["access_token"] == "access-POSTER_0"
+        await connect_channel(other, second_headers, "POSTER_0")
+        assert (await other.get("/api/settings")).json()["daily_used_count"] == 1
+        assert (await confirm(other, second, second_headers, preview)).status_code == 409
+        assert await process_pending_videos() == 0
+        assert post.await_count == 2
+
+
+@pytest.mark.parametrize("provider_timeout", [False, True])
+async def test_success_closes_only_the_posting_workspaces_alternatives(
+    client, monkeypatch, provider_timeout
+):
+    [first], [second] = await seed_queue()
+    headers = await sign_in(client, username="legacy")
+    preview = await approve_and_preview(client, first, headers)
+    assert (await confirm(client, first, headers, preview)).status_code == 200
+    await make_due(first)
+    async with async_session_factory.begin() as db:
+        primary = await db.get(Comment, first)
+        alternative_state = "approved" if provider_timeout else "pending_review"
+        alternative = draft(primary.workspace_id, primary.video_id, state=alternative_state)
+        if provider_timeout:
+            alternative.approved_at = primary.approved_at
+            alternative.approved_text = alternative.text
+        db.add(alternative)
+        await db.flush()
+        alternative_id = alternative.id
+
+    post = AsyncMock(return_value="posted-id")
+    if provider_timeout:
+        post.side_effect = YouTubeUncertainError("synthetic timeout")
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
+    assert await process_pending_videos() == 1
+    if provider_timeout:
+        async with async_session_factory() as db:
+            assert (await db.get(Comment, alternative_id)).state == "approved"
+        result = await client.post(
+            f"/api/comments/{first}/recover",
+            headers=headers,
+            json={"outcome": "verified_posted", "youtube_comment_id": "posted-id"},
+        )
+        assert result.status_code == 200
+
+    async with async_session_factory() as db:
+        assert (await db.get(Comment, first)).state == "posted"
+        alternative = await db.get(Comment, alternative_id)
+        assert alternative.state == "superseded"
+        if provider_timeout:
+            assert alternative.approved_text == alternative.text
+        assert (await db.get(Comment, second)).state == "pending_review"
+    post.assert_awaited_once()

@@ -11,6 +11,7 @@ from app.routes.analytics import get_kolkata_period_bounds
 from app.security import token_digest
 from app.services.comment_checks import check_draft_text
 from app.services.oauth import OAuthError, get_valid_access_token
+from app.services.workspace_videos import lock_video_state
 from app.services.youtube import YouTubePublishError, YouTubeUncertainError, post_top_level_comment
 
 _RESERVATION_STATES = ("posted", "scheduled", "publishing", "uncertain")
@@ -166,6 +167,21 @@ async def cancel_pending_posts(db: AsyncSession, workspace_id: int | None, reaso
     )
 
 
+async def close_published_alternatives(db: AsyncSession, comment: Comment) -> None:
+    if comment.workspace_id is None:
+        return
+    await db.execute(
+        update(Comment)
+        .where(
+            Comment.workspace_id == comment.workspace_id,
+            Comment.video_id == comment.video_id,
+            Comment.id != comment.id,
+            Comment.state.in_(("pending_review", "approved")),
+        )
+        .values(state="superseded")
+    )
+
+
 async def recover_interrupted_in_flight(
     session: AsyncSession, *, include_legacy: bool = True
 ) -> None:
@@ -186,9 +202,11 @@ async def recover_interrupted_in_flight(
 
 
 async def _lock_dispatch_comment(
-    session: AsyncSession, comment_id: int, workspace_id: int | None
+    session: AsyncSession, comment_id: int, workspace_id: int | None, video_id: int
 ) -> Comment | None:
     await lock_publish_scope(session, workspace_id)
+    if workspace_id is not None and await lock_video_state(session, video_id, workspace_id) is None:
+        return None
     return await session.scalar(
         select(Comment)
         .options(selectinload(Comment.video).selectinload(Video.channel))
@@ -278,12 +296,16 @@ async def _check_dispatch_text(session: AsyncSession, comment: Comment) -> bool:
 
 
 async def _send_claimed_comment(
-    session: AsyncSession, comment_id: int, workspace_id: int | None, marker: datetime
+    session: AsyncSession,
+    comment_id: int,
+    workspace_id: int | None,
+    video_id: int,
+    marker: datetime,
 ) -> bool:
     while True:
         # A disconnect or unfollow can win the gap after the marker commits. Hold the
         # workspace gate through the write once its authorization is checked again.
-        comment = await _lock_dispatch_comment(session, comment_id, workspace_id)
+        comment = await _lock_dispatch_comment(session, comment_id, workspace_id, video_id)
         if comment is None or comment.state != "publishing" or comment.in_flight_at != marker:
             await session.commit()
             return False
@@ -322,13 +344,14 @@ async def _send_claimed_comment(
             comment.youtube_comment_id = youtube_comment_id
             comment.posted_at = sending_at
             comment.last_error = None
+            await close_published_alternatives(session, comment)
         await session.commit()
         return True
 
 
 async def dispatch_due_comments(session: AsyncSession, *, include_legacy: bool = True) -> int:
     """Dispatch confirmed posts, keeping the durable marker ahead of every provider write."""
-    candidates = select(Comment.id, Comment.workspace_id).where(
+    candidates = select(Comment.id, Comment.workspace_id, Comment.video_id).where(
         Comment.state == "scheduled",
         Comment.due_at <= datetime.now(UTC),
         Comment.in_flight_at.is_(None),
@@ -339,8 +362,8 @@ async def dispatch_due_comments(session: AsyncSession, *, include_legacy: bool =
     await session.commit()
 
     dispatched = 0
-    for comment_id, workspace_id in batch:
-        comment = await _lock_dispatch_comment(session, comment_id, workspace_id)
+    for comment_id, workspace_id, video_id in batch:
+        comment = await _lock_dispatch_comment(session, comment_id, workspace_id, video_id)
         now = datetime.now(UTC)
         if (
             comment is None
@@ -362,6 +385,6 @@ async def dispatch_due_comments(session: AsyncSession, *, include_legacy: bool =
         comment.last_error = None
         await session.commit()
 
-        dispatched += await _send_claimed_comment(session, comment_id, workspace_id, now)
+        dispatched += await _send_claimed_comment(session, comment_id, workspace_id, video_id, now)
 
     return dispatched

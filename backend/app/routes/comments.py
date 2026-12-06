@@ -38,6 +38,7 @@ from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.publishing import (
     active_source,
+    close_published_alternatives,
     count_daily_capacity_used,
     create_publish_confirmation,
     lock_posting_identity,
@@ -752,6 +753,7 @@ async def recover_uncertain_comment(
         comment.youtube_comment_id = yt_id
         comment.posted_at = comment.in_flight_at or datetime.now(UTC)
         comment.last_error = None
+        await close_published_alternatives(db, comment)
     elif payload.outcome == "confirmed_not_sent":
         reset_to_approved(comment, "Confirmed non-delivery. Confirm Publish again.")
     else:
