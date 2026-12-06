@@ -60,18 +60,19 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted">
+          <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
+          <p className="text-[13px] text-muted">
             Monitoring and review summary (Asia/Kolkata calendar boundaries).
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-1.5">
           {PERIODS.map((p) => (
             <Button
               key={p.value}
+              size="sm"
               variant={period === p.value ? "primary" : "outline"}
               onClick={() => setPeriod(p.value)}
             >
@@ -82,21 +83,21 @@ export default function DashboardPage() {
       </div>
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((item) => (
-          <Card key={item.label} className="p-5">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted">
+          <Card key={item.label} className="p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               {item.label}
             </p>
-            <p className="mt-2 text-3xl font-semibold tabular-nums">
+            <p className="mt-1.5 text-2xl font-semibold tabular-nums">
               {item.value}
             </p>
-            <p className="mt-1 text-xs text-muted">{item.hint}</p>
+            <p className="mt-0.5 text-xs text-muted">{item.hint}</p>
           </Card>
         ))}
       </div>

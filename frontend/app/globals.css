@@ -2,14 +2,19 @@
 
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f8fafc, #09090b);
-  --surface: light-dark(#ffffff, #111114);
-  --surface-muted: light-dark(#f1f5f9, #18181b);
-  --border: light-dark(#e2e8f0, #27272a);
-  --fg: light-dark(#0f172a, #fafafa);
-  --fg-muted: light-dark(#475569, #a1a1aa);
-  --primary: light-dark(#0f172a, #fafafa);
-  --primary-fg: light-dark(#ffffff, #09090b);
+  --radius: 0.5rem;
+  --bg: light-dark(#f9fafb, #09090b);
+  --surface: light-dark(#ffffff, #111113);
+  --surface-muted: light-dark(#f4f4f5, #18181b);
+  --border: light-dark(#e4e4e7, #27272a);
+  --input: light-dark(#d4d4d8, #3f3f46);
+  --ring: light-dark(#18181b, #d4d4d8);
+  --fg: light-dark(#09090b, #fafafa);
+  --fg-muted: light-dark(#52525b, #a1a1aa);
+  --primary: light-dark(#18181b, #fafafa);
+  --primary-fg: light-dark(#fafafa, #18181b);
+  --destructive: light-dark(#dc2626, #dc2626);
+  --destructive-fg: light-dark(#ffffff, #ffffff);
   --accent: light-dark(#dc2626, #ef4444);
 }
 
@@ -25,17 +30,37 @@
   --color-background: var(--bg);
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
   --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
   --color-foreground: var(--fg);
   --color-muted: var(--fg-muted);
+  --color-muted-foreground: var(--fg-muted);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-fg);
+  --color-secondary: var(--surface-muted);
+  --color-secondary-foreground: var(--fg);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-fg);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
 }
 
-body {
-  background-color: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-sans), system-ui, sans-serif;
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans), system-ui, sans-serif;
+    font-size: 0.875rem;
+    -webkit-font-smoothing: antialiased;
+  }
 }

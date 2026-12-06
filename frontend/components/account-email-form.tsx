@@ -35,26 +35,26 @@ export function AccountEmailForm({ purpose }: { purpose: keyof typeof ENDPOINTS 
   }
 
   return (
-    <form onSubmit={requestLink} className="space-y-4">
-      <label className="block text-sm font-medium">
+    <form onSubmit={requestLink} className="space-y-3.5">
+      <label className="block text-xs font-medium">
         Email address
         <Input
           type="email"
           autoComplete="email"
           maxLength={254}
           value={email}
-          className="mt-1.5"
+          className="mt-1"
           onChange={(event) => { setEmail(event.target.value); setSent(false); setError(""); }}
           required
         />
       </label>
       {sent && (
-        <p role="status" className="rounded-lg bg-surface-muted p-3 text-sm text-muted">
+        <p role="status" className="rounded-md bg-surface-muted p-2.5 text-xs text-muted">
           If this address can receive a link, it will arrive shortly. You can request another
           after one minute.
         </p>
       )}
-      {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>}
       <Button type="submit" className="w-full sm:w-auto" disabled={busy}>
         {busy ? "Sending…" : sent ? "Request another link" : "Send email link"}
       </Button>

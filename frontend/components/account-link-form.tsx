@@ -104,25 +104,25 @@ export function AccountLinkForm({ mode }: { mode: "verify" | "reset" }) {
           <SignInForm adminFirst onSignedIn={() => setNeedsSignIn(false)} />
         </div>
       ) : (
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} className="space-y-3.5">
           {!enrollment && (
             <>
-              <label className="block text-sm font-medium">
+              <label className="block text-xs font-medium">
                 New password
                 <Input type="password" autoComplete="new-password" minLength={12} maxLength={128}
-                  className="mt-1.5" required value={password}
+                  className="mt-1" required value={password}
                   onChange={(event) => setPassword(event.target.value)} />
               </label>
-              <label className="block text-sm font-medium">
+              <label className="block text-xs font-medium">
                 Confirm password
                 <Input type="password" autoComplete="new-password" minLength={12} maxLength={128}
-                  className="mt-1.5" required value={confirm}
+                  className="mt-1" required value={confirm}
                   onChange={(event) => setConfirm(event.target.value)} />
               </label>
             </>
           )}
           {error && (
-            <div className="space-y-1 text-sm">
+            <div className="space-y-1 text-xs">
               <p role="alert" className="text-red-700 dark:text-red-400">{error}</p>
               <Link href={requestHref} className="underline underline-offset-4">Request a new link</Link>
             </div>

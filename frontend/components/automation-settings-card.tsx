@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch, PublishingSettings } from "@/lib/api";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
 
 const LANGUAGE_OPTIONS: Array<{
   value: "english" | "hindi" | "hinglish";
@@ -123,13 +123,13 @@ export function AutomationSettingsCard({
     promptText.trim() !== (settings?.default_generation_prompt ?? "").trim();
 
   return (
-    <Card className="p-5 space-y-5">
+    <Card className="p-4 space-y-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-semibold">
+          <h2 className="text-sm font-semibold">
             Drafts, Publishing &amp; Reply Polling
           </h2>
-          <p className="text-sm text-muted">
+          <p className="text-[13px] text-muted">
             Set the draft language and prompt, publish delay, and reply polling interval.
           </p>
         </div>
@@ -151,36 +151,37 @@ export function AutomationSettingsCard({
         </p>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">
+          <Label htmlFor="comment-language" className="mb-1 text-muted">
             Comment language
-          </label>
-          <select
+          </Label>
+          <Select
+            id="comment-language"
             value={commentLanguage}
             onChange={(e) =>
               setCommentLanguage(
                 e.target.value as "english" | "hindi" | "hinglish",
               )
             }
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
           <p className="mt-1 text-xs text-muted">
             Applies to new drafts and regenerated comments.
           </p>
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">
+          <Label htmlFor="suggested-comment-count" className="mb-1 text-muted">
             Suggested comments (1–5)
-          </label>
-          <input
+          </Label>
+          <Input
+            id="suggested-comment-count"
             type="number"
             min={1}
             max={5}
@@ -191,7 +192,6 @@ export function AutomationSettingsCard({
                 Number.isFinite(parsed) ? Math.max(1, Math.min(5, parsed)) : 5,
               );
             }}
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
           />
           <p className="mt-1 text-xs text-muted">
             Maximum draft suggestions generated per video (max 5).
@@ -199,17 +199,17 @@ export function AutomationSettingsCard({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">
-            Reply polling interval (seconds, 60–86400)
-          </label>
-          <input
+          <Label htmlFor="reply-poll-interval" className="mb-1 text-muted">
+            Reply polling interval (60–86400s)
+          </Label>
+          <Input
+            id="reply-poll-interval"
             type="number"
             min={60}
             max={86400}
             disabled={!pollingEnabled}
             value={pollSeconds}
             onChange={(e) => setPollSeconds(Number(e.target.value) || 300)}
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-50"
           />
           <p className="mt-1 text-xs text-muted">
             {pollingEnabled
@@ -219,16 +219,16 @@ export function AutomationSettingsCard({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">
-            Publish delay (seconds, 30–300)
-          </label>
-          <input
+          <Label htmlFor="publish-delay" className="mb-1 text-muted">
+            Publish delay (30–300s)
+          </Label>
+          <Input
+            id="publish-delay"
             type="number"
             min={30}
             max={300}
             value={delaySeconds}
             onChange={(e) => setDelaySeconds(Number(e.target.value) || 60)}
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
           />
           <p className="mt-1 text-xs text-muted">
             Delay between confirming Publish and sending the comment to YouTube.
@@ -237,31 +237,31 @@ export function AutomationSettingsCard({
       </div>
 
       <div>
-        <label className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer">
+        <label className="flex items-start gap-2.5 rounded-md border border-border p-3 cursor-pointer">
           <input
             type="checkbox"
             checked={pollingEnabled}
             onChange={(e) => setPollingEnabled(e.target.checked)}
-            className="mt-0.5 h-4 w-4"
+            className="mt-0.5 size-4 accent-primary"
           />
-          <div className="text-sm">
+          <div className="text-[13px]">
             <span className="font-medium block">Enable comment polling</span>
             <span className="text-xs text-muted">
               Uncheck to disable automatic background YouTube reply polling.
             </span>
           </div>
         </label>
-
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-xs font-medium text-muted">
+          <Label htmlFor="comment-generation-prompt" className="text-muted">
             Comment generation prompt{" "}
             {isCustomPromptActive ? "(custom)" : "(default)"}
-          </label>
+          </Label>
           <Button
             variant="outline"
+            size="sm"
             type="button"
             disabled={!isCustomPromptActive || busy}
             onClick={handleResetPrompt}
@@ -269,11 +269,12 @@ export function AutomationSettingsCard({
             Reset to Default
           </Button>
         </div>
-        <textarea
-          rows={8}
+        <Textarea
+          id="comment-generation-prompt"
+          rows={7}
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
-          className="w-full rounded-lg border border-border bg-surface p-3 font-mono text-xs text-foreground"
+          className="font-mono text-xs"
           placeholder="System prompt for comment generation..."
         />
         <p className="text-xs text-muted">

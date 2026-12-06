@@ -38,10 +38,10 @@ export function SignInForm({
   }
 
   return (
-    <div className="space-y-5">
-      <form onSubmit={signIn} className="space-y-4">
+    <div className="space-y-4">
+      <form onSubmit={signIn} className="space-y-3.5">
         <div>
-          <label htmlFor="signin-identity" className="mb-1.5 block text-sm font-medium">
+          <label htmlFor="signin-identity" className="mb-1 block text-xs font-medium">
             {useUsername ? "Admin username" : "Email address"}
           </label>
           <Input
@@ -55,7 +55,7 @@ export function SignInForm({
           />
         </div>
         <div>
-          <label htmlFor="signin-password" className="mb-1.5 block text-sm font-medium">
+          <label htmlFor="signin-password" className="mb-1 block text-xs font-medium">
             Password
           </label>
           <Input
@@ -68,12 +68,12 @@ export function SignInForm({
             required
           />
         </div>
-        {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>}
         <Button type="submit" className="w-full" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
-      <div className="flex flex-wrap justify-between gap-3 text-sm">
+      <div className="flex flex-wrap justify-between gap-3 text-xs">
         <button
           type="button"
           className="text-muted underline underline-offset-4 hover:text-foreground"

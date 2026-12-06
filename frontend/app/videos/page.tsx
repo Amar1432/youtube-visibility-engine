@@ -27,34 +27,34 @@ export default function VideosPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Videos</h1>
-        <p className="text-sm text-muted">
+        <h1 className="text-xl font-semibold tracking-tight">Videos</h1>
+        <p className="text-[13px] text-muted">
           Newest detections first, with metadata and processing status.
         </p>
       </div>
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
       {loading ? (
-        <p className="text-sm text-muted">Loading videos...</p>
+        <p className="text-[13px] text-muted">Loading videos...</p>
       ) : videos.length === 0 ? (
-        <Card className="p-6 text-sm text-muted">
+        <Card className="p-5 text-[13px] text-muted">
           No detected videos yet.
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {videos.map((v) => (
-            <Card key={v.id} className="p-5">
+            <Card key={v.id} className="p-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-semibold">
+                    <h2 className="text-sm font-semibold">
                       {v.title || `(Pending metadata: ${v.youtube_video_id})`}
                     </h2>
                     <Badge tone={stateTone(v.processing_state)}>

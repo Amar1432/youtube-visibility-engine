@@ -124,33 +124,33 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted">
+        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+        <p className="text-[13px] text-muted">
           YouTube publishing connection and appearance preferences.
         </p>
       </div>
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
-      <Card id="youtube-publishing" className="p-5 space-y-4">
+      <Card id="youtube-publishing" className="p-4 space-y-3.5">
         {oauthResult && oauthMessages.has(oauthResult) && (
           <p
             role="status"
-            className={oauthResult === "connected" ? "text-sm text-muted" : "text-sm text-red-600 dark:text-red-400"}
+            className={oauthResult === "connected" ? "text-[13px] text-muted" : "text-[13px] text-red-600 dark:text-red-400"}
           >
             {oauthMessages.get(oauthResult)}
           </p>
         )}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-semibold">YouTube Publishing Account</h2>
-            <p className="text-sm text-muted">
+            <h2 className="text-sm font-semibold">YouTube Publishing Account</h2>
+            <p className="text-[13px] text-muted">
               {settings?.connected
                 ? `Connected as ${settings.posting_channel_name} (${settings.posting_channel_id})`
                 : "Monitoring and draft review work without OAuth. Publishing starts disabled."}
@@ -162,16 +162,17 @@ export default function SettingsPage() {
         </div>
 
         {settings?.connected ? (
-          <div className="space-y-4 border-t border-border pt-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-3.5 border-t border-border pt-3.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm font-medium">Publishing switch</p>
+                <p className="text-[13px] font-medium">Publishing switch</p>
                 <p className="text-xs text-muted">
                   Daily capacity used today (Asia/Kolkata):{" "}
                   {settings.daily_used_count} / {settings.daily_publish_limit}
                 </p>
               </div>
               <Button
+                size="sm"
                 variant={settings.publishing_enabled ? "primary" : "outline"}
                 disabled={busy}
                 onClick={togglePublishing}
@@ -182,9 +183,10 @@ export default function SettingsPage() {
               </Button>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               <Button
                 variant="outline"
+                size="sm"
                 disabled={busy}
                 onClick={handleConnect}
               >
@@ -192,6 +194,7 @@ export default function SettingsPage() {
               </Button>
               <Button
                 variant="danger"
+                size="sm"
                 disabled={busy}
                 onClick={handleDisconnect}
               >
@@ -214,10 +217,10 @@ export default function SettingsPage() {
       {profile?.workspace_id != null && <TelegramSettingsCard />}
 
       {profile?.can_enroll_email && (
-        <Card id="account-email" className="space-y-3 p-5">
+        <Card id="account-email" className="space-y-3 p-4">
           <div>
-            <h2 className="font-semibold">Account email</h2>
-            <p className="text-sm text-muted">Verify an email address to enable email sign-in and password recovery.</p>
+            <h2 className="text-sm font-semibold">Account email</h2>
+            <p className="text-[13px] text-muted">Verify an email address to enable email sign-in and password recovery.</p>
           </div>
           <AccountEmailForm purpose="enroll" />
         </Card>
@@ -228,15 +231,18 @@ export default function SettingsPage() {
         onUpdated={(updated) => setSettings(updated)}
       />
 
-      <Card className="p-5 space-y-3">
-        <h2 className="font-semibold">Appearance</h2>
-        <p className="text-sm text-muted">
-          Choose system preference or pin light/dark mode.
-        </p>
-        <div className="flex flex-wrap gap-2">
+      <Card className="p-4 space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold">Appearance</h2>
+          <p className="text-[13px] text-muted">
+            Choose system preference or pin light/dark mode.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
           {(["system", "light", "dark"] as const).map((option) => (
             <Button
               key={option}
+              size="sm"
               variant={scheme === option ? "primary" : "outline"}
               onClick={() => selectScheme(option)}
             >

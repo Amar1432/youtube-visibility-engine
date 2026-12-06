@@ -3,7 +3,7 @@
 import { ArrowRight, Check, Radio, Send, Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Badge, Button, Card, Input } from "@/components/ui";
+import { Badge, Button, buttonVariants, Card, Input } from "@/components/ui";
 import { apiFetch, type Channel, type PublishingSettings, type TelegramSettings } from "@/lib/api";
 
 export default function OnboardingPage() {
@@ -52,39 +52,39 @@ export default function OnboardingPage() {
 
   const firstFollow = channels?.[0];
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <header className="border-b border-border pb-6">
-        <h1 className="text-3xl font-semibold tracking-tight">Workspace setup</h1>
-        <p className="mt-2 text-sm text-muted">Follow a channel to start your review queue. Set up publishing and alerts when you need them.</p>
+    <div className="mx-auto max-w-3xl space-y-4">
+      <header className="border-b border-border pb-4">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Workspace setup</h1>
+        <p className="mt-1 text-[13px] text-muted">Follow a channel to start your review queue. Set up publishing and alerts when you need them.</p>
       </header>
-      {loadError ? <p role="alert" className="text-sm text-red-700 dark:text-red-400">{loadError}</p> : !channels ? (
-        <p role="status" className="text-sm text-muted">Loading workspace setup…</p>
+      {loadError ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400">{loadError}</p> : !channels ? (
+        <p role="status" className="text-[13px] text-muted">Loading workspace setup…</p>
       ) : (
-        <ol className="space-y-3">
+        <ol className="space-y-2.5">
           <li>
-            <Card className="p-5 sm:p-6">
-              <div className="flex items-start gap-4">
-                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface-muted">
-                  {firstFollow ? <Check aria-hidden="true" className="size-5" /> : <Radio aria-hidden="true" className="size-5" />}
+            <Card className="p-4">
+              <div className="flex items-start gap-3.5">
+                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-muted">
+                  {firstFollow ? <Check aria-hidden="true" className="size-4" /> : <Radio aria-hidden="true" className="size-4" />}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-semibold">Follow your first channel</h2>
+                    <h2 className="text-sm font-semibold">Follow your first channel</h2>
                     {firstFollow && <Badge tone="success">Complete</Badge>}
                   </div>
                   {firstFollow ? (
                     <>
-                      <p className="mt-1 break-words text-sm text-muted">
+                      <p className="mt-1 break-words text-[13px] text-muted">
                         Following {firstFollow.display_name}.
                         {firstFollow.subscription?.status === "active"
                           ? " Monitoring is active."
                           : " Monitoring is pending."}
                       </p>
-                      <Link href="/channels" className="mt-3 inline-block text-sm underline underline-offset-4">Manage channels</Link>
+                      <Link href="/channels" className="mt-2 inline-block text-xs font-medium underline underline-offset-4">Manage channels</Link>
                     </>
                   ) : (
-                    <form onSubmit={follow} className="mt-3 space-y-2">
-                      <label htmlFor="first-channel" className="block text-sm text-muted">Public YouTube channel</label>
+                    <form onSubmit={follow} className="mt-2.5 space-y-2">
+                      <label htmlFor="first-channel" className="block text-xs font-medium text-muted">Public YouTube channel</label>
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <Input id="first-channel" placeholder="Channel ID, @handle, or URL" value={channelId}
                           onChange={(event) => setChannelId(event.target.value)} required />
@@ -92,7 +92,7 @@ export default function OnboardingPage() {
                           {saving ? "Following…" : "Follow channel"}
                         </Button>
                       </div>
-                      {followError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{followError}</p>}
+                      {followError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{followError}</p>}
                     </form>
                   )}
                 </div>
@@ -100,36 +100,36 @@ export default function OnboardingPage() {
             </Card>
           </li>
           <li>
-            <Card className="flex items-start gap-4 p-5 sm:p-6">
-              <Play aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted" />
+            <Card className="flex items-start gap-3.5 p-4">
+              <Play aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-semibold">YouTube publishing</h2>
+                  <h2 className="text-sm font-semibold">YouTube publishing</h2>
                   <Badge tone={settings?.connected ? "success" : "neutral"}>{settings?.connected ? "Connected" : "Optional"}</Badge>
                 </div>
-                <p className="mt-1 break-words text-sm text-muted">
+                <p className="mt-1 break-words text-[13px] text-muted">
                   {settings?.connected ? `Connected as ${settings.posting_channel_name ?? "your channel"}.` : "Connect the YouTube channel you’ll use for publishing."}
                 </p>
-                <Link href="/settings#youtube-publishing" className="mt-2 inline-block text-sm underline underline-offset-4">Publishing settings</Link>
+                <Link href="/settings#youtube-publishing" className="mt-2 inline-block text-xs font-medium underline underline-offset-4">Publishing settings</Link>
               </div>
             </Card>
           </li>
           <li>
-            <Card className="flex items-start gap-4 p-5 sm:p-6">
-              <Send aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted" />
+            <Card className="flex items-start gap-3.5 p-4">
+              <Send aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-semibold">Telegram alerts</h2>
+                  <h2 className="text-sm font-semibold">Telegram alerts</h2>
                   <Badge tone={telegram?.status === "connected" ? "success" : "neutral"}>
                     {telegram?.status === "connected" ? "Connected" : "Optional"}
                   </Badge>
                 </div>
-                <p className="mt-1 text-sm text-muted">
+                <p className="mt-1 text-[13px] text-muted">
                   {telegram?.status === "connected"
                     ? `Paired with ${telegram.chat_label}.`
                     : "Connect your bot and pair a private chat."}
                 </p>
-                <Link href="/settings#telegram-alerts" className="mt-2 inline-block text-sm underline underline-offset-4">
+                <Link href="/settings#telegram-alerts" className="mt-2 inline-block text-xs font-medium underline underline-offset-4">
                   Telegram settings
                 </Link>
               </div>
@@ -137,8 +137,8 @@ export default function OnboardingPage() {
           </li>
         </ol>
       )}
-      <Link href="/queue" className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2">
-        Open approval queue <ArrowRight aria-hidden="true" className="size-4" />
+      <Link href="/queue" className={buttonVariants({ variant: "primary" })}>
+        Open approval queue <ArrowRight aria-hidden="true" className="size-3.5" />
       </Link>
     </div>
   );

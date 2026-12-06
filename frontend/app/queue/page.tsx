@@ -8,7 +8,7 @@ import {
   CommentItem,
   PublishingSettings,
 } from "@/lib/api";
-import { Badge, Button, Card, Input } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Textarea } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 interface PublishPreview {
@@ -192,12 +192,12 @@ export default function QueuePage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
+        <h1 className="text-xl font-semibold tracking-tight">
           Approval Queue
         </h1>
-        <p className="text-sm text-muted">
+        <p className="text-[13px] text-muted">
           Review ranked comment alternatives grouped by video. Approval saves a
           decision; only an explicit Publish confirmation authorizes a YouTube
           write.
@@ -205,24 +205,24 @@ export default function QueuePage() {
       </div>
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
       {loading ? (
-        <p className="text-sm text-muted">Loading queue...</p>
+        <p className="text-[13px] text-muted">Loading queue...</p>
       ) : groups.length === 0 ? (
-        <Card className="p-6 text-sm text-muted">
+        <Card className="p-5 text-[13px] text-muted">
           No drafts awaiting review.
         </Card>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {groups.map((group) => (
-            <Card key={group.video_id} className="p-5 space-y-4">
-              <div className="flex flex-col gap-2 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <Card key={group.video_id} className="p-4 space-y-3">
+              <div className="flex flex-col gap-2 border-b border-border pb-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="space-y-1">
-                  <h2 className="text-lg font-semibold">
+                  <h2 className="text-base font-semibold">
                     {group.title || group.youtube_video_id}
                   </h2>
                   <p className="text-xs text-muted">
@@ -254,7 +254,7 @@ export default function QueuePage() {
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {group.comments.map((c) => {
                   const isEditing = editingId === c.id;
                   const confirmation =
@@ -271,10 +271,10 @@ export default function QueuePage() {
                   return (
                     <div
                       key={c.id}
-                      className="rounded-lg border border-border bg-surface-muted/40 p-4 space-y-3"
+                      className="rounded-md border border-border bg-surface-muted/40 p-3 space-y-2.5"
                     >
-                      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                        <div className="flex-1 space-y-2">
+                      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                        <div className="flex-1 space-y-1.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge>{c.tone}</Badge>
                             <Badge tone={commentTone(c.state)}>{c.state}</Badge>
@@ -288,14 +288,15 @@ export default function QueuePage() {
 
                           {isEditing ? (
                             <div className="space-y-2">
-                              <textarea
-                                className="w-full rounded-lg border border-border bg-surface p-2.5 text-sm text-foreground"
+                              <Textarea
+                                aria-label="Edit comment draft"
                                 rows={3}
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
                               />
-                              <div className="flex gap-2">
+                              <div className="flex gap-1.5">
                                 <Button
+                                  size="sm"
                                   disabled={isBusy}
                                   onClick={() => handleSaveEdit(c.id)}
                                 >
@@ -303,6 +304,7 @@ export default function QueuePage() {
                                 </Button>
                                 <Button
                                   variant="outline"
+                                  size="sm"
                                   onClick={() => setEditingId(null)}
                                 >
                                   Cancel
@@ -310,7 +312,7 @@ export default function QueuePage() {
                               </div>
                             </div>
                           ) : (
-                            <p className="text-sm leading-relaxed">{c.text}</p>
+                            <p className="text-[13px] leading-relaxed">{c.text}</p>
                           )}
 
                           {c.state === "scheduled" && (
@@ -375,9 +377,10 @@ export default function QueuePage() {
                         </div>
 
                         {!isEditing && (
-                          <div className="flex flex-wrap gap-2 md:shrink-0">
+                          <div className="flex flex-wrap gap-1.5 md:shrink-0">
                             {c.state === "pending_review" && (
                               <Button
+                                size="sm"
                                 disabled={isBusy}
                                 onClick={() => handleAction(c.id, "approve")}
                               >
@@ -386,6 +389,7 @@ export default function QueuePage() {
                             )}
                             {c.state === "approved" && (
                               <Button
+                                size="sm"
                                 disabled={isBusy || !canPublish}
                                 title={
                                   canPublish
@@ -400,6 +404,7 @@ export default function QueuePage() {
                             {c.state === "scheduled" && (
                               <Button
                                 variant="outline"
+                                size="sm"
                                 disabled={isBusy}
                                 onClick={() => handleAction(c.id, "cancel")}
                               >
@@ -409,6 +414,7 @@ export default function QueuePage() {
                             {c.state === "uncertain" && (
                               <Button
                                 variant="outline"
+                                size="sm"
                                 disabled={isBusy}
                                 onClick={() => setRecoveryCommentId(c.id)}
                               >
@@ -419,6 +425,7 @@ export default function QueuePage() {
                               <>
                                 <Button
                                   variant="outline"
+                                  size="sm"
                                   disabled={isBusy}
                                   onClick={() => {
                                     setEditingId(c.id);
@@ -429,6 +436,7 @@ export default function QueuePage() {
                                 </Button>
                                 <Button
                                   variant="outline"
+                                  size="sm"
                                   disabled={isBusy}
                                   onClick={() =>
                                     handleAction(c.id, "regenerate")
@@ -438,6 +446,7 @@ export default function QueuePage() {
                                 </Button>
                                 <Button
                                   variant="danger"
+                                  size="sm"
                                   disabled={isBusy}
                                   onClick={() => handleAction(c.id, "reject")}
                                 >
@@ -450,11 +459,11 @@ export default function QueuePage() {
                       </div>
 
                       {confirmation && (
-                        <div className="rounded-lg border border-border bg-surface p-4 space-y-3">
-                          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        <div className="rounded-md border border-border bg-surface p-3.5 space-y-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                             Confirm YouTube Publish
                           </p>
-                          <p className="text-sm">
+                          <p className="text-[13px]">
                             <strong>Video:</strong>{" "}
                             <a
                               href={`https://www.youtube.com/watch?v=${confirmation.youtube_video_id}`}
@@ -465,18 +474,19 @@ export default function QueuePage() {
                               {confirmation.video_title || confirmation.youtube_video_id}
                             </a>
                           </p>
-                          <p className="text-sm">
+                          <p className="text-[13px]">
                             <strong>Posting as:</strong>{" "}
                             {confirmation.posting_channel_name} ({confirmation.posting_channel_id})
                           </p>
-                          <p className="whitespace-pre-wrap text-sm">
+                          <p className="whitespace-pre-wrap text-[13px]">
                             <strong>Exact text:</strong> {confirmation.text}
                           </p>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <label className="text-xs text-muted">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Label htmlFor={`publish-delay-${c.id}`} className="text-muted">
                               Delay (30–300s):
-                            </label>
+                            </Label>
                             <Input
+                              id={`publish-delay-${c.id}`}
                               type="number"
                               min={30}
                               max={300}
@@ -484,9 +494,10 @@ export default function QueuePage() {
                               onChange={(e) =>
                                 setDelaySeconds(Number(e.target.value))
                               }
-                              className="w-28"
+                              className="w-24"
                             />
                             <Button
+                              size="sm"
                               disabled={isBusy || !Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 300}
                               onClick={() => handleConfirmPublish(c.id)}
                             >
@@ -494,6 +505,7 @@ export default function QueuePage() {
                             </Button>
                             <Button
                               variant="outline"
+                              size="sm"
                               onClick={() => setPreview(null)}
                             >
                               Cancel
@@ -503,8 +515,8 @@ export default function QueuePage() {
                       )}
 
                       {isRecovering && (
-                        <div className="rounded-lg border border-red-500/40 bg-surface p-4 space-y-3">
-                          <p className="text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
+                        <div className="rounded-md border border-red-500/40 bg-surface p-3.5 space-y-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
                             Manual Recovery for Uncertain Send
                           </p>
                           <p className="text-xs text-muted">
@@ -512,12 +524,14 @@ export default function QueuePage() {
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             <Input
+                              aria-label="YouTube Comment ID"
                               placeholder="YouTube Comment ID (if verified on YouTube)"
                               value={recoveryYtId}
                               onChange={(e) => setRecoveryYtId(e.target.value)}
                               className="max-w-xs"
                             />
                             <Button
+                              size="sm"
                               disabled={isBusy || !recoveryYtId.trim()}
                               onClick={() =>
                                 handleRecover(c.id, "verified_posted")
@@ -527,6 +541,7 @@ export default function QueuePage() {
                             </Button>
                             <Button
                               variant="outline"
+                              size="sm"
                               disabled={isBusy}
                               onClick={() =>
                                 handleRecover(c.id, "confirmed_not_sent")
@@ -536,6 +551,7 @@ export default function QueuePage() {
                             </Button>
                             <Button
                               variant="outline"
+                              size="sm"
                               disabled={isBusy}
                               onClick={() =>
                                 handleRecover(c.id, "inconclusive")
@@ -553,6 +569,7 @@ export default function QueuePage() {
 
               <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row">
                 <Input
+                  aria-label="Custom comment"
                   placeholder="Write a custom comment for this video..."
                   value={customTexts[group.video_id] ?? ""}
                   onChange={(e) =>

@@ -29,10 +29,10 @@ export function CloseAccountCard() {
   }
 
   return (
-    <Card id="close-account" className="space-y-3 p-5">
+    <Card id="close-account" className="space-y-3 p-4">
       <div>
-        <h2 className="font-semibold">Close account</h2>
-        <p className="text-sm text-muted">
+        <h2 className="text-sm font-semibold">Close account</h2>
+        <p className="mt-0.5 text-[13px] text-muted">
           Closing your account immediately signs you out, revokes connected Google and Telegram
           credentials, stops channel monitoring, and deletes drafts. Minimum records for uncertain
           sends or daily posting limits are kept under the{" "}
@@ -46,15 +46,15 @@ export function CloseAccountCard() {
       {error && (
         <div
           role="alert"
-          className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400"
+          className="rounded-md border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-600 dark:text-red-400"
         >
           {error}
         </div>
       )}
 
-      <form onSubmit={handleClose} className="space-y-3 max-w-sm">
+      <form onSubmit={handleClose} className="space-y-2.5 max-w-sm">
         <div className="space-y-1">
-          <label htmlFor="close-account-password" className="text-sm font-medium">
+          <label htmlFor="close-account-password" className="text-xs font-medium">
             Current password
           </label>
           <Input
@@ -66,16 +66,16 @@ export function CloseAccountCard() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </div>
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-[13px]">
           <input
             type="checkbox"
-            className="mt-1"
+            className="mt-0.5 size-4 accent-primary"
             checked={confirm}
             onChange={(e) => setConfirm(e.target.checked)}
           />
           <span>I understand this permanently closes my account.</span>
         </label>
-        <Button type="submit" variant="danger" disabled={busy || !confirm || !password}>
+        <Button type="submit" variant="danger" size="sm" disabled={busy || !confirm || !password}>
           {busy ? "Closing..." : "Close account"}
         </Button>
       </form>

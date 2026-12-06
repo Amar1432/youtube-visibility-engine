@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, MessageSquareReply, RefreshCw } from "lucide-react";
 import { apiFetch, Channel, CommentReportResponse } from "@/lib/api";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, Card, Label, Select } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 function reportTone(state: string) {
@@ -96,24 +96,25 @@ export default function ReportsPage() {
   const summary = report?.summary;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-xl font-semibold tracking-tight">
             Comment Reports
           </h1>
-          <p className="text-sm text-muted">
+          <p className="text-[13px] text-muted">
             Inspect generated, approved, posted, rejected, and failed comments
             filtered by channel.
           </p>
         </div>
         <Button
           variant="outline"
+          size="sm"
           disabled={checkingReplies}
           onClick={handleCheckReplies}
         >
           <RefreshCw
-            className={`mr-1.5 h-3.5 w-3.5 ${checkingReplies ? "animate-spin" : ""}`}
+            className={`h-3.5 w-3.5 ${checkingReplies ? "animate-spin" : ""}`}
           />
           {checkingReplies ? "Checking replies..." : "Check Replies"}
         </Button>
@@ -123,14 +124,14 @@ export default function ReportsPage() {
         <Card className="p-3 text-xs text-muted">{replyCheckMsg}</Card>
       )}
 
-      <Card className="p-4">
+      <Card className="p-3.5">
         <div className="grid gap-3 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted">
+            <Label htmlFor="report-channel" className="mb-1 text-muted">
               Channel
-            </label>
-            <select
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            </Label>
+            <Select
+              id="report-channel"
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
             >
@@ -140,15 +141,15 @@ export default function ReportsPage() {
                   {ch.display_name} ({ch.youtube_channel_id})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted">
+            <Label htmlFor="report-state" className="mb-1 text-muted">
               State
-            </label>
-            <select
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            </Label>
+            <Select
+              id="report-state"
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
             >
@@ -157,15 +158,15 @@ export default function ReportsPage() {
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted">
+            <Label htmlFor="report-period" className="mb-1 text-muted">
               Period
-            </label>
-            <select
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            </Label>
+            <Select
+              id="report-period"
               value={period}
               onChange={(e) =>
                 setPeriod(e.target.value as "all" | "day" | "week" | "month")
@@ -176,40 +177,40 @@ export default function ReportsPage() {
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
       </Card>
 
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <Card className="p-4">
+          <Card className="p-3.5">
             <p className="text-xs text-muted">Total</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="mt-1 text-xl font-semibold tabular-nums">
               {summary.total}
             </p>
           </Card>
-          <Card className="p-4">
+          <Card className="p-3.5">
             <p className="text-xs text-muted">Posted</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="mt-1 text-xl font-semibold tabular-nums">
               {summary.posted}
             </p>
           </Card>
-          <Card className="p-4">
+          <Card className="p-3.5">
             <p className="text-xs text-muted">Approved</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="mt-1 text-xl font-semibold tabular-nums">
               {summary.approved}
             </p>
           </Card>
-          <Card className="p-4">
+          <Card className="p-3.5">
             <p className="text-xs text-muted">Rejected</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="mt-1 text-xl font-semibold tabular-nums">
               {summary.rejected}
             </p>
           </Card>
-          <Card className="p-4">
+          <Card className="p-3.5">
             <p className="text-xs text-muted">Failed / Uncertain</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="mt-1 text-xl font-semibold tabular-nums">
               {summary.failed + summary.uncertain}
             </p>
           </Card>
@@ -217,21 +218,21 @@ export default function ReportsPage() {
       )}
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
       {loading ? (
-        <p className="text-sm text-muted">Loading report...</p>
+        <p className="text-[13px] text-muted">Loading report...</p>
       ) : !report || report.items.length === 0 ? (
-        <Card className="p-6 text-sm text-muted">
+        <Card className="p-5 text-[13px] text-muted">
           No comments match the selected filters.
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {report.items.map((item) => (
-            <Card key={item.id} className="p-4 space-y-2">
+            <Card key={item.id} className="p-3.5 space-y-2">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge>{item.channel_name}</Badge>

@@ -138,22 +138,22 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
     : [...NAV_ITEMS, { href: "/onboarding", label: "Workspace setup", icon: ListChecks }];
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between p-4">
+    <div className="flex h-full flex-col justify-between p-3">
       <div>
-        <div className="flex items-center justify-between px-2 py-2">
-          <span className="text-sm font-semibold tracking-tight">
+        <div className="flex items-center justify-between px-2.5 py-1.5">
+          <span className="text-[13px] font-semibold tracking-tight">
             Visibility Engine
           </span>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="rounded-md p-1 text-muted md:hidden"
+            className="rounded-md p-1 text-muted hover:bg-surface-muted hover:text-foreground md:hidden"
             aria-label="Close navigation"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
-        <nav className="mt-4 space-y-1">
+        <nav className="mt-3 space-y-0.5">
           {items.map(({ href, label, icon: Icon }) => {
             const active =
               href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -163,13 +163,13 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
                 href={href}
                 onClick={() => setMobileOpen(false)}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors",
                   active
                     ? "bg-primary text-primary-foreground"
                     : "text-muted hover:bg-surface-muted hover:text-foreground",
                 )}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-4 w-4 shrink-0" />
                 {label}
               </Link>
             );
@@ -177,25 +177,26 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
         </nav>
       </div>
 
-      <div className="space-y-2 border-t border-border pt-4">
+      <div className="space-y-2 border-t border-border pt-3">
         <div className="flex items-center justify-between px-2 text-xs text-muted">
-          <span>Signed in as {user.username}</span>
+          <span className="truncate">Signed in as {user.username}</span>
           <button
             type="button"
             onClick={toggleQuickTheme}
-            className="rounded-md p-1.5 hover:bg-surface-muted hover:text-foreground"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-surface-muted hover:text-foreground"
             aria-label="Toggle color scheme"
           >
-            <Sun className="hidden h-4 w-4 dark:block" />
-            <Moon className="block h-4 w-4 dark:hidden" />
+            <Sun className="hidden h-3.5 w-3.5 dark:block" />
+            <Moon className="block h-3.5 w-3.5 dark:hidden" />
           </button>
         </div>
         <Button
           variant="outline"
+          size="sm"
           className="w-full justify-start"
           onClick={handleLogout}
         >
-          <LogOut className="h-4 w-4" />
+          <LogOut className="h-3.5 w-3.5" />
           Sign out
         </Button>
       </div>
@@ -204,15 +205,15 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
-        <span className="text-sm font-semibold">Visibility Engine</span>
+      <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-2.5 md:hidden">
+        <span className="text-[13px] font-semibold">Visibility Engine</span>
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          className="rounded-md p-1.5 text-muted hover:bg-surface-muted"
+          className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-surface-muted"
           aria-label="Open navigation"
         >
-          <Menu className="h-5 w-5" />
+          <Menu className="h-4 w-4" />
         </button>
       </header>
 
@@ -222,17 +223,17 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
             className="fixed inset-0 bg-black/50"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-64 border-r border-border bg-surface">
+          <aside className="relative z-10 w-60 border-r border-border bg-surface">
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      <aside className="hidden w-60 shrink-0 border-r border-border bg-surface md:block">
+      <aside className="hidden w-56 shrink-0 border-r border-border bg-surface md:block">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      <main className="flex-1 p-4 md:p-8">
+      <main className="flex-1 p-4 md:p-6">
         <div className="mx-auto max-w-5xl">{children}</div>
       </main>
     </div>

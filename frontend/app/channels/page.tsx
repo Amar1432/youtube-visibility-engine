@@ -95,29 +95,32 @@ export default function ChannelsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Channels</h1>
-        <p className="text-sm text-muted">
+        <h1 className="text-xl font-semibold tracking-tight">Channels</h1>
+        <p className="text-[13px] text-muted">
           Monitor public YouTube channels via WebSub push notifications.
         </p>
       </div>
 
-      <Card className="p-5">
-        <h2 className="text-sm font-semibold">Add channel</h2>
-        <form onSubmit={handleAdd} className="mt-3 grid gap-3 md:grid-cols-4">
+      <Card className="p-4">
+        <h2 className="text-[13px] font-semibold">Add channel</h2>
+        <form onSubmit={handleAdd} className="mt-2.5 grid gap-2.5 md:grid-cols-4">
           <Input
+            aria-label="Channel ID, handle, or URL"
             placeholder="Channel ID (UC...), @handle, or URL"
             value={channelId}
             onChange={(e) => setChannelId(e.target.value)}
             required
           />
           <Input
+            aria-label="Display name"
             placeholder="Display name (optional)"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
           <Input
+            aria-label="Category"
             placeholder="Category (e.g. Nutrition)"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
@@ -129,27 +132,27 @@ export default function ChannelsPage() {
       </Card>
 
       {error && (
-        <Card className="border-red-500/40 p-4 text-sm text-red-600 dark:text-red-400">
+        <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
         </Card>
       )}
 
       {loading ? (
-        <p className="text-sm text-muted">Loading channels...</p>
+        <p className="text-[13px] text-muted">Loading channels...</p>
       ) : channels.length === 0 ? (
-        <Card className="p-6 text-sm text-muted">
+        <Card className="p-5 text-[13px] text-muted">
           No monitored channels yet.
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {channels.map((ch) => {
             const isEditing = editingId === ch.id;
             return (
-              <Card key={ch.id} className="p-5">
-                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+              <Card key={ch.id} className="p-4">
+                <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-semibold">{ch.display_name}</h3>
+                      <h3 className="text-sm font-semibold">{ch.display_name}</h3>
                       {ch.category && <Badge>{ch.category}</Badge>}
                       <Badge tone={subTone(ch.subscription?.status)}>
                         {ch.subscription?.status ?? "unknown"}
@@ -177,9 +180,10 @@ export default function ChannelsPage() {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     <Button
                       variant="outline"
+                      size="sm"
                       onClick={() => {
                         setEditingId(ch.id);
                         setEditName(ch.display_name);
@@ -188,28 +192,31 @@ export default function ChannelsPage() {
                     >
                       Edit
                     </Button>
-                    <Button variant="danger" onClick={() => handleRemove(ch.id)}>
+                    <Button variant="danger" size="sm" onClick={() => handleRemove(ch.id)}>
                       Remove
                     </Button>
                   </div>
                 </div>
 
                 {isEditing && (
-                  <div className="mt-4 grid gap-3 border-t border-border pt-4 md:grid-cols-3">
+                  <div className="mt-3 grid gap-2.5 border-t border-border pt-3 md:grid-cols-3">
                     <Input
+                      aria-label="Edit display name"
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
                       placeholder="Display name"
                     />
                     <Input
+                      aria-label="Edit category"
                       value={editCategory}
                       onChange={(e) => setEditCategory(e.target.value)}
                       placeholder="Category"
                     />
-                    <div className="flex gap-2">
-                      <Button onClick={() => handleSaveEdit(ch.id)}>Save</Button>
+                    <div className="flex gap-1.5">
+                      <Button size="sm" onClick={() => handleSaveEdit(ch.id)}>Save</Button>
                       <Button
                         variant="outline"
+                        size="sm"
                         onClick={() => setEditingId(null)}
                       >
                         Cancel

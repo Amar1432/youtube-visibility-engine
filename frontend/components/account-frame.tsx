@@ -24,14 +24,14 @@ export function AccountFrame({
       </Link>
       <section
         aria-labelledby="account-title"
-        className="rounded-2xl border border-border bg-surface px-5 py-7 sm:p-9"
+        className="rounded-xl border border-border bg-surface px-5 py-6 shadow-xs sm:p-7"
       >
-        <h1 id="account-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+        <h1 id="account-title" className="text-xl font-semibold tracking-tight sm:text-2xl">
           {title}
         </h1>
-        {description && <p className="mt-2 text-sm leading-relaxed text-muted">{description}</p>}
-        <div className="mt-6">{children}</div>
-        <p className="mt-6 border-t border-border pt-4 text-xs text-muted">
+        {description && <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{description}</p>}
+        <div className="mt-5">{children}</div>
+        <p className="mt-5 border-t border-border pt-3.5 text-xs text-muted">
           <Link href="/privacy" className="underline underline-offset-4">
             Privacy, retention &amp; support
           </Link>
