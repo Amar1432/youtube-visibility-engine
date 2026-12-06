@@ -2,6 +2,8 @@
 
 **Product requirements · MVP v1.0 · 4 December 2026**
 
+The [approved SaaS requirements](SAAS_PRD.md) govern the conversion to personal workspaces, self-service onboarding and per-user integrations. Sections 1–9 document the private MVP baseline and apply wherever the SaaS requirements retain that behavior.
+
 One admin follows multiple public YouTube channels. When a channel uploads a video, the app prepares up to five distinct comments for review. The admin can skip the video, keep an approved draft, or explicitly publish one comment through a connected YouTube channel.
 
 ## 1. Proposed project structure

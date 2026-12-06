@@ -2,7 +2,7 @@
 
 ## Project context
 
-One private admin monitors public YouTube channels, reviews generated comments and can publish one explicitly confirmed comment per video. [PRD.md](PRD.md) is the source of truth for requirements and MVP boundaries.
+The private MVP serves one admin. Follow the [approved SaaS requirements](SAAS_PRD.md) and [SaaS delivery plan](SAAS_TASKS.md) for the conversion. [PRD.md](PRD.md) records the baseline. Keep public registration closed during migration. Resolve private data, jobs and integration credentials through the owning workspace.
 
 Monitoring and drafting must work without OAuth. Publishing starts disabled. Approval records the exact text. Only a separate Publish confirmation authorizes a YouTube write.
 

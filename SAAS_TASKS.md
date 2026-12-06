@@ -1,0 +1,68 @@
+# SaaS delivery plan
+
+**[SaaS scope](SAAS_PRD.md) approved.** S1.1 is complete. Next is S1.2, the workspace schema. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+
+## S1 · Establish ownership and migrate the private account
+
+- [x] S1.1 Record the approved scope in the governing PRD and project instructions. Inventory unscoped routes, scheduler queries, singleton settings and credential lookups, Telegram commands and every YouTube write path. Keep self-service registration closed until release acceptance.
+- [ ] S1.2 Add personal workspaces, unique workspace follows and workspace/video processing records. Keep canonical channel, lease and public video rows shared. Constrain parent-child ownership, workspace settings, identity bindings and posting reservations in PostgreSQL. Separate per-user timestamps and generation state from shared metadata.
+- [ ] S1.3 Rehearse Alembic migration on a restored copy. Pause workers and callbacks for cutover, assign existing records to the known legacy owner, preserve login, IDs, posted history, uncertain sends and reservations. Cancel unsent schedules for fresh confirmation, turn off publishing and automation, and require verified Telegram pairing. Provide a verified-email enrollment path for the username-only admin. Stop on ambiguous ownership.
+- [ ] S1.4 Compare before/after counts and links for follows, drafts, settings, replies and send outcomes. Test fresh install, migrated install and backup restore with dispatch disabled. Reconcile external sends before resuming dispatch after any restore.
+
+**Exit check.** A second empty workspace receives no legacy data or credentials. The legacy owner can inspect historical decisions. Restarting after migration produces zero unconfirmed sends.
+
+### Migration inventory from the private app
+
+Paths below are relative to `backend/app/`.
+
+| Area | Current behavior and migration target |
+| --- | --- |
+| Access | `setup_admin.py` provisions the private login. `auth.py` and `routes/auth.py` authenticate a user. There is no registration endpoint. Add the workspace lookup before exposing signup. |
+| Monitoring | `routes/channels.py` changes labels, activity and schedules by shared channel. `routes/webhook.py` records shared deliveries. `jobs.py` renews leases, claims videos, tracks eligibility and cleans retained data globally. Split shared ingestion from private follow state and processing. |
+| Review and reporting | `routes/videos.py`, `routes/analytics.py` and `routes/comments.py` list, count and mutate shared records. Scope grouped reads, custom drafts, comparison history, review, regeneration, reports, manual reply checks and uncertain-send recovery by owner. |
+| Settings and replies | `services/app_settings.py` selects the first settings row. `routes/settings.py` changes it and can reschedule the single reply checker. `services/replies.py` polls posted comments. Track preferences and due work per owner with the existing scheduler. |
+| Google credentials | `routes/oauth.py` uses the first account and can cancel scheduled comments globally. Settings, publish reservation, dispatch and like operations also select the first account. Bind callbacks, tokens, cancellations and refreshes to the owner. |
+| Comment writes | The web Publish handler in `routes/comments.py` schedules a send. Telegram Approve and /comment in `routes/telegram.py` also schedule sends. `services/draft_generation.py` can schedule a draft directly when auto-reply is enabled. All reach `services/publishing.py`, which calls `post_top_level_comment`. Retain only separate web confirmation as a source of publish authorization. |
+| Like writes | The web video like route, Telegram /like and inline Like, and generation-time auto-like call `rate_video`. Disable every entry point for the SaaS release. |
+| Telegram | `services/telegram.py` sends alerts and replies with deployment credentials. `routes/telegram.py` uses a shared webhook secret and allow-list. Replace both inbound and outbound routing with a verified workspace binding. |
+
+## S2 · Register and onboard users (requires S1)
+
+- [ ] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
+- [ ] S2.2 Establish a required workspace context for private APIs. Apply it to channels, videos, comments, settings, analytics, reports, replies and operational recovery. Remove singleton fallback behavior. Exercise direct IDs, nested resources, list filters and empty states with two users.
+- [ ] S2.3 Build statically exported registration, verification, recovery and onboarding screens. Show checklist progress from saved state, with first follow, optional Google and Telegram setup, and a return path to the queue.
+
+**Exit check.** Two users register and resume separate workspaces after logout. Duplicate signups cannot provision another workspace for the same email. Unverified users cannot consume provider resources. Neither user can read or change the other's objects using a known ID.
+
+## S3 · Monitor and draft per follower (requires S2)
+
+- [ ] S3.1 Split follow CRUD from shared WebSub lifecycle. Serialize first-follow/last-unfollow transitions, including re-follow during pending unsubscribe. Verify topic, signature and lease before accepting the applicable callback.
+- [ ] S3.2 Fetch shared metadata once per delivery-processing cycle. Persist replay-safe fan-out, then claim eligible workspace/video work with bounded retries. Use the owner's category, language, prompt and recent drafts. Scope review transitions, reply polling, reports and retention cleanup to their owner.
+- [ ] S3.3 Stop pending work for a removed follow. Add configurable follow and generation limits, bounded batches and fair scheduling. Surface limit and retry states to the affected user.
+
+**Exit check.** Two users following the same source receive independent drafts and counts. Replay, a metadata update and restart preserve one initial set per eligible follower. Late follow skips old uploads. Removing one user during generation leaves the other user's work and lease intact.
+
+## S4 · Connect Google and confirm publishing (requires S3)
+
+- [ ] S4.1 Bind OAuth start, callback, refresh, replacement and revocation to workspace and session as applicable. Reject replay, mismatched state and conflicting posting-channel bindings. Show connection failures and the selected identity in Settings.
+- [ ] S4.2 Replace global video reservations with workspace/video and identity/video enforcement. Count reservations and posts for the actual posting channel across reconnects and midnight. Carry workspace, exact version and identity through confirmation, dispatch and manual recovery.
+- [ ] S4.3 Test concurrent confirmations, identity swaps, cancellation, cap exhaustion, uncertain sends and re-linking. Recheck pending sends on disconnect or source removal and preserve other users' scheduled work.
+
+**Exit check.** Approving creates zero writes. Two users with distinct posting identities can each confirm once on one video. Repeated clicks and worker restarts cannot resend. An uncertain send stays blocked for reconciliation.
+
+## S5 · Connect Telegram (requires S2 and S3, uses S4 for publishing links)
+
+- [ ] S5.1 Replace deployment-wide bot token and chat allow-list with encrypted per-workspace credentials, verified private-chat pairing, test alert, notification preferences, rotation and disconnect in Settings.
+- [ ] S5.2 Route draft and reply alerts through the owner's verified binding. Authenticate inbound webhooks per bot, deduplicate update IDs, validate sender plus chat, and resolve every action inside that workspace. Bound delivery retries and recheck the binding before each send.
+- [ ] S5.3 Replace current approve-and-schedule buttons and custom-comment scheduling with review and a link to web confirmation. Disable legacy like and automatic write paths for the SaaS release, including previously issued buttons.
+
+**Exit check.** Two bots deliver only their owner's alerts. Wrong sender, wrong chat, expired code, stale buttons, cross-workspace targets and replay produce no unauthorized action. Disconnecting one bot stops its deliveries while the other still receives alerts.
+
+## S6 · Operate and release (requires S1–S5)
+
+- [ ] S6.1 Implement account closure, credential revocation, deletion and retention. Test deletion during queued work and on shared sources. Set support contact, privacy and retention notices, transactional email delivery, production Google consent configuration and any required provider verification before public signup.
+- [ ] S6.2 Set operator limits for registration, follows, generation and provider usage from measured VM and provider budgets. Test a burst across accounts, idle pickup within 30 seconds, queue responsiveness, bounded memory and restart recovery on the 1 GB target.
+- [ ] S6.3 Run backend pytest and Ruff, frontend lint and static build, PostgreSQL migration/restore and the two-user scenarios above. Exercise a real signup email, WebSub lease, private Telegram test alert per user and separately confirmed Google post on a controlled video. Verify the returned comment ID. Use mocked writes for failure and concurrency tests.
+- [ ] S6.4 Update README, deployment guide and placeholder environment example for installation, upgrade, OAuth/email/Telegram setup, secrets, backups, rollback and incident recovery. Enable public signup only after recording acceptance results.
+
+**Release dependencies.** Live acceptance needs a target VM, HTTPS domain, email sender, provider credentials and consenting test accounts/bots. The private MVP's M6.4/M6.5 are still open. Reuse their deployment and recovery checks during SaaS acceptance and record which were exercised.

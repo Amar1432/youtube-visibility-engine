@@ -1,6 +1,8 @@
 # Implementation Plan
 
-## Current Progress
+The [SaaS scope](SAAS_PRD.md) is approved. S1.1 is complete. The next task is S1.2, the workspace schema. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
+
+## Private MVP deployment progress
 
 - Current milestone: M6 — Deployment and acceptance.
 - Current task: M6.4 — Deploy from the README on the 1 GB Oracle VM and exercise backup/restore and live acceptance checks.
