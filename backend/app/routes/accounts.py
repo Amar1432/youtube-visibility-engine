@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,12 +121,25 @@ async def _consume_link(
     return link
 
 
+async def _require_account_capacity(
+    db: AsyncSession, settings: Settings, *, lock: bool = False
+) -> None:
+    if lock:
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("active accounts"))))
+    active_accounts = await db.scalar(
+        select(func.count()).select_from(User).where(User.is_active.is_(True))
+    )
+    if (active_accounts or 0) >= settings.max_active_accounts:
+        raise HTTPException(503, "Registration capacity reached. Please try again later.")
+
+
 @router.post("/register", response_model=StatusResponse, status_code=202)
 async def register(
     payload: EmailRequest, db: Session, background: BackgroundTasks
 ) -> StatusResponse:
-    _registration_settings()
-    settings = _mail_settings()
+    settings = _registration_settings()
+    _mail_settings()
+    await _require_account_capacity(db, settings)
     if await db.scalar(select(User.id).where(User.email == payload.email)) is None:
         await _issue_link(db, settings, background, purpose="register", email=payload.email)
     return StatusResponse(status="accepted")
@@ -134,7 +147,8 @@ async def register(
 
 @router.post("/register/verify", response_model=StatusResponse, status_code=201)
 async def verify_registration(payload: PasswordConfirmation, db: Session) -> StatusResponse:
-    _registration_settings()
+    settings = _registration_settings()
+    await _require_account_capacity(db, settings, lock=True)
     link = await _consume_link(db, payload.token, "register")
     user_id = await db.scalar(
         insert(User)

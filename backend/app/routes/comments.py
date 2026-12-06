@@ -50,8 +50,11 @@ from app.services.publishing import (
 from app.services.replies import sync_comment_replies
 from app.services.workspace_videos import (
     generation_resumes_at,
+    global_generation_used_today,
+    lock_global_generation_budget,
     lock_video_state,
     lock_workspace,
+    next_kolkata_midnight,
     record_generation_attempt,
     select_video_rows,
 )
@@ -494,12 +497,19 @@ async def regenerate_comment(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Regenerate only the selected tone, retaining the original on failure."""
+    if workspace_id is not None:
+        await lock_global_generation_budget(db)
     comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
     if workspace_id is not None:
         # Commit the charge before the provider call so a failed attempt still counts.
         workspace = await lock_workspace(db, workspace_id)
         now = datetime.now(UTC)
+        settings = get_settings()
         resumes_at = generation_resumes_at(workspace, now)
+        if resumes_at is None and (
+            await global_generation_used_today(db, now) >= settings.global_daily_generation_limit
+        ):
+            resumes_at = next_kolkata_midnight(now)
         if resumes_at is not None:
             raise HTTPException(
                 status_code=429,
@@ -652,6 +662,7 @@ async def publish_comment(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CommentResponse:
     """Reserve capacity and schedule the exact version confirmed in the web queue."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("global publish budget"))))
     comment, account = await _publish_target(db, comment_id, workspace_id, lock=True)
     if not payload.confirmation or not matches_publish_confirmation(
         payload.confirmation, comment, account
@@ -660,8 +671,10 @@ async def publish_comment(
             status_code=409, detail="Publish confirmation changed or expired. Open Publish again."
         )
     due_at = datetime.now(UTC) + timedelta(seconds=payload.delay_seconds)
+    settings = get_settings()
     used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
-    if used >= get_settings().daily_publish_limit:
+    global_used = await count_daily_capacity_used(db, None, now_utc=due_at)
+    if used >= settings.daily_publish_limit or global_used >= settings.global_daily_publish_limit:
         raise HTTPException(
             status_code=429, detail="Daily publishing limit reached. Draft remains approved."
         )

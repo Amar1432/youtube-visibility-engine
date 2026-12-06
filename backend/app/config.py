@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     recent_comments_comparison_limit: int = 50
 
     registration_enabled: bool = False
+    max_active_accounts: int = Field(default=50, ge=1)
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
@@ -51,6 +52,7 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     daily_publish_limit: int = 20
+    global_daily_publish_limit: int = Field(default=100, ge=1)
     publish_default_delay_seconds: int = 60
 
     websub_hub_url: str = "https://pubsubhubbub.appspot.com/subscribe"
@@ -59,7 +61,9 @@ class Settings(BaseSettings):
     websub_require_signature: bool = True
 
     workspace_follow_limit: int = Field(default=20, ge=1)
+    max_monitored_channels: int = Field(default=200, ge=1)
     workspace_daily_generation_limit: int = Field(default=30, ge=1)
+    global_daily_generation_limit: int = Field(default=250, ge=1)
     video_metadata_batch_size: int = Field(default=10, ge=1, le=100)
     video_generation_batch_size: int = Field(default=2, ge=1, le=20)
     video_worker_interval_seconds: int = 10

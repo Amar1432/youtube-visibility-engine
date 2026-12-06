@@ -115,9 +115,15 @@ Fill in `.env` with placeholders replaced by your real values:
 - `ADMIN_USERNAME=admin`, `ADMIN_PASSWORD=<strong-password>`
 - `YOUTUBE_API_KEY=<google-api-key>`
 - `NEBIUS_API_KEY=<nebius-api-key>`, `NEBIUS_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017`
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional; required only for publishing/liking)
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional; required only for publishing)
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET` (optional)
 - `TLS_CERTS_DIR=./deploy/certs`
+- Calibrated 1 GB VM and provider budget limits (defaults in `.env.example`):
+  - `REGISTRATION_ENABLED=false` (keep closed until S6.3 release acceptance)
+  - `MAX_ACTIVE_ACCOUNTS=50`, `MAX_MONITORED_CHANNELS=200`, `WORKSPACE_FOLLOW_LIMIT=20`
+  - `WORKSPACE_DAILY_GENERATION_LIMIT=30`, `GLOBAL_DAILY_GENERATION_LIMIT=250`
+  - `DAILY_PUBLISH_LIMIT=20`, `GLOBAL_DAILY_PUBLISH_LIMIT=100` (5,000 YouTube quota units/day max for `commentThreads.insert`)
+  - `VIDEO_METADATA_BATCH_SIZE=10`, `VIDEO_GENERATION_BATCH_SIZE=2`, `VIDEO_WORKER_INTERVAL_SECONDS=10`
 
 ---
 

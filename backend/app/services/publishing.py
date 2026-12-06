@@ -110,11 +110,11 @@ async def reserved_video(db: AsyncSession, comment: Comment, channel_id: str) ->
 
 async def count_daily_capacity_used(
     db: AsyncSession,
-    posting_channel_id: str,
+    posting_channel_id: str | None = None,
     now_utc: datetime | None = None,
     exclude_comment_id: int | None = None,
 ) -> int:
-    """Count the channel's posts and reservations across workspace changes."""
+    """Count posts and reservations for one channel or globally across the service."""
     start_utc, end_utc = get_kolkata_period_bounds("day", now_utc)
     counted_at = case(
         (Comment.state == "posted", Comment.posted_at),
@@ -125,12 +125,13 @@ async def count_daily_capacity_used(
         select(func.count())
         .select_from(Comment)
         .where(
-            Comment.posting_channel_id == posting_channel_id,
             Comment.state.in_(_RESERVATION_STATES),
             counted_at >= start_utc,
             counted_at < end_utc,
         )
     )
+    if posting_channel_id is not None:
+        stmt = stmt.where(Comment.posting_channel_id == posting_channel_id)
     if exclude_comment_id is not None:
         stmt = stmt.where(Comment.id != exclude_comment_id)
     return (await db.scalar(stmt)) or 0
@@ -255,6 +256,10 @@ async def _validate_send(
             session, account.posting_channel_id, now_utc=now, exclude_comment_id=comment.id
         )
         >= get_settings().daily_publish_limit
+        or await count_daily_capacity_used(
+            session, None, now_utc=now, exclude_comment_id=comment.id
+        )
+        >= get_settings().global_daily_publish_limit
     ):
         reset_to_approved(comment, "Daily publishing limit reached. Draft remains approved.")
     else:

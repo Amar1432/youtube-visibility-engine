@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, literal, select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -13,14 +13,33 @@ _KOLKATA = ZoneInfo("Asia/Kolkata")
 WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
 
 
+def next_kolkata_midnight(now: datetime) -> datetime:
+    local_day = now.astimezone(_KOLKATA).date()
+    return datetime.combine(local_day + timedelta(days=1), time.min, _KOLKATA)
+
+
 def generation_resumes_at(workspace: Workspace, now: datetime) -> datetime | None:
     local_day = now.astimezone(_KOLKATA).date()
     if (
         workspace.generation_day == local_day
         and workspace.generation_attempts >= get_settings().workspace_daily_generation_limit
     ):
-        return datetime.combine(local_day + timedelta(days=1), time.min, _KOLKATA)
+        return next_kolkata_midnight(now)
     return None
+
+
+async def global_generation_used_today(db: AsyncSession, now: datetime) -> int:
+    local_day = now.astimezone(_KOLKATA).date()
+    used = await db.scalar(
+        select(func.coalesce(func.sum(Workspace.generation_attempts), 0)).where(
+            Workspace.generation_day == local_day
+        )
+    )
+    return int(used or 0)
+
+
+async def lock_global_generation_budget(db: AsyncSession) -> None:
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("global generation budget"))))
 
 
 def record_generation_attempt(workspace: Workspace, now: datetime) -> None:
@@ -79,13 +98,18 @@ async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
 
 async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     now = datetime.now(UTC)
+    settings = get_settings()
+    await lock_global_generation_budget(db)
+    if await global_generation_used_today(db, now) >= settings.global_daily_generation_limit:
+        return None
     local_day = now.astimezone(_KOLKATA).date()
-    limit = get_settings().workspace_daily_generation_limit
+    limit = settings.workspace_daily_generation_limit
     row = (
         await db.execute(
             select(WorkspaceVideo, Workspace)
             .join(Workspace, Workspace.id == WorkspaceVideo.workspace_id)
             .where(
+                Workspace.closed_at.is_(None),
                 (
                     (WorkspaceVideo.processing_state == "eligible")
                     & (

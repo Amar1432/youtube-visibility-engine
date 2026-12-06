@@ -19,7 +19,13 @@ from app.schemas import (
     SubscriptionResponse,
 )
 from app.services.publishing import lock_publish_scope
-from app.services.subscriptions import lock_channel, send_hub_request, stage_hub_request
+from app.services.subscriptions import (
+    has_followers,
+    lock_channel,
+    monitored_channel,
+    send_hub_request,
+    stage_hub_request,
+)
 from app.services.youtube import (
     YouTubeAPIError,
     YouTubeChannelInfo,
@@ -202,10 +208,25 @@ async def _commit_lease_change(db: AsyncSession, channel: Channel) -> None:
     await db.refresh(channel, attribute_names=["subscription"])
 
 
+async def _require_monitored_channel_capacity(db: AsyncSession, channel_id: int) -> None:
+    if await has_followers(db, channel_id):
+        return
+    monitored = await db.scalar(
+        select(func.count()).select_from(Channel).where(monitored_channel())
+    )
+    if (monitored or 0) >= get_settings().max_monitored_channels:
+        raise HTTPException(
+            status_code=503,
+            detail="Channel monitoring capacity reached. Please try again later.",
+        )
+
+
 async def _create_follow(
     db: AsyncSession, workspace_id: int, info: YouTubeChannelInfo, payload: ChannelCreate
 ) -> ChannelResponse:
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("monitored channels"))))
     channel = await _lock_source(db, info)
+    await _require_monitored_channel_capacity(db, channel.id)
     values = {
         "display_name": (payload.display_name or "").strip() or info.title,
         "category": payload.category.strip(),
