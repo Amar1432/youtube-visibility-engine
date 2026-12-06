@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S3 is complete. Next is S4.1, workspace-bound Google OAuth. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4.1 is complete. Next is S4.2, workspace publishing reservations and explicit confirmation. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -89,9 +89,11 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 ## S4 · Connect Google and confirm publishing (requires S3)
 
-- [ ] S4.1 Bind OAuth start, callback, refresh, replacement and revocation to workspace and session as applicable. Reject replay, mismatched state and conflicting posting-channel bindings. Show connection failures and the selected identity in Settings.
+- [x] S4.1 Bind OAuth start, callback, refresh, replacement and revocation to workspace and session as applicable. Reject replay, mismatched state and conflicting posting-channel bindings. Show connection failures and the selected identity in Settings.
 - [ ] S4.2 Replace global video reservations with workspace/video and identity/video enforcement. Count reservations and posts for the actual posting channel across reconnects and midnight. Carry workspace, exact version and identity through confirmation, dispatch and manual recovery.
 - [ ] S4.3 Test concurrent confirmations, identity swaps, cancellation, cap exhaustion, uncertain sends and re-linking. Recheck pending sends on disconnect or source removal and preserve other users' scheduled work.
+
+**S4.1 verification.** Google consent is bound to the signed-in workspace and app session using expiring, one-use state and PKCE. Tests cover replay, expired state, competing channel claims, scoped refresh, replacement, logout and disconnect during a callback. Settings shows the selected channel and connection errors. All 61 backend tests, Ruff, frontend lint and static export passed with mocked Google responses. Live consent and revocation remain release checks.
 
 **Exit check.** Approving creates zero writes. Two users with distinct posting identities can each confirm once on one video. Repeated clicks and worker restarts cannot resend. An uncertain send stays blocked for reconciliation.
 

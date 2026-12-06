@@ -1,10 +1,11 @@
-import secrets
+from base64 import urlsafe_b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import httpx
-import jwt
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -50,47 +51,17 @@ def decrypt_token(ciphertext: str) -> str:
         raise OAuthError("Stored OAuth token could not be decrypted") from exc
 
 
-def create_oauth_state(user_id: int) -> str:
-    """Create a short-lived signed OAuth state token bound to the admin user."""
-    settings = get_settings()
-    now = datetime.now(UTC)
-    payload = {
-        "sub": str(user_id),
-        "type": "oauth_state",
-        "nonce": secrets.token_urlsafe(16),
-        "iat": now,
-        "exp": now + timedelta(minutes=10),
-    }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
-
-
-def verify_oauth_state(state: str, expected_user_id: int) -> None:
-    """Verify the signed OAuth state token."""
-    settings = get_settings()
-    try:
-        payload = jwt.decode(
-            state,
-            settings.jwt_secret,
-            algorithms=[settings.jwt_algorithm],
-            options={"require": ["sub", "type", "exp", "iat"]},
-        )
-    except jwt.PyJWTError as exc:
-        raise OAuthError("Invalid or expired OAuth state") from exc
-
-    if payload.get("type") != "oauth_state" or payload.get("sub") != str(expected_user_id):
-        raise OAuthError("OAuth state does not match current admin")
-
-
 def build_oauth_redirect_uri() -> str:
     settings = get_settings()
     return f"{settings.public_base_url.rstrip('/')}/api/oauth/youtube/callback"
 
 
-def build_google_auth_url(state: str) -> str:
+def build_google_auth_url(state: str, verifier: str) -> str:
     settings = get_settings()
-    if not settings.google_client_id:
-        raise OAuthError("GOOGLE_CLIENT_ID is not configured")
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise OAuthError("Google OAuth client credentials are not configured")
 
+    challenge = urlsafe_b64encode(sha256(verifier.encode("ascii")).digest()).decode("ascii")
     params = httpx.QueryParams(
         {
             "client_id": settings.google_client_id,
@@ -100,6 +71,8 @@ def build_google_auth_url(state: str) -> str:
             "access_type": "offline",
             "prompt": "consent",
             "state": state,
+            "code_challenge": challenge.rstrip("="),
+            "code_challenge_method": "S256",
         }
     )
     return f"{GOOGLE_AUTH_URL}?{params}"
@@ -108,6 +81,8 @@ def build_google_auth_url(state: str) -> str:
 async def exchange_code_for_tokens(
     code: str,
     client: httpx.AsyncClient | None = None,
+    *,
+    verifier: str,
 ) -> OAuthTokens:
     settings = get_settings()
     if not settings.google_client_id or not settings.google_client_secret:
@@ -115,6 +90,7 @@ async def exchange_code_for_tokens(
 
     data = {
         "code": code,
+        "code_verifier": verifier,
         "client_id": settings.google_client_id,
         "client_secret": settings.google_client_secret,
         "redirect_uri": build_oauth_redirect_uri(),
@@ -132,21 +108,31 @@ async def exchange_code_for_tokens(
     if resp.status_code >= 400:
         raise OAuthError(f"OAuth token exchange failed: HTTP {resp.status_code}")
 
-    payload = resp.json()
-    access_token = payload.get("access_token")
-    if not access_token:
-        raise OAuthError("OAuth token response missing access_token")
-    expires_in = payload.get("expires_in")
-    expires_at = (
-        datetime.now(UTC) + timedelta(seconds=int(expires_in))
-        if expires_in is not None
-        else None
-    )
-    return OAuthTokens(
-        access_token=access_token,
-        refresh_token=payload.get("refresh_token"),
-        expires_at=expires_at,
-    )
+    return _parse_tokens(resp)
+
+
+def _parse_tokens(resp: httpx.Response) -> OAuthTokens:
+    try:
+        payload = resp.json()
+        access_token = payload["access_token"]
+        refresh_token = payload.get("refresh_token")
+        expires_in = payload.get("expires_in")
+        scope = payload.get("scope")
+        if not isinstance(access_token, str) or not access_token:
+            raise ValueError("Invalid access token")
+        if refresh_token is not None and not isinstance(refresh_token, str):
+            raise ValueError("Invalid refresh token")
+        if scope is not None:
+            if not isinstance(scope, str) or YOUTUBE_FORCE_SSL_SCOPE not in scope.split():
+                raise OAuthError("Required YouTube permission was declined")
+        expires_at = (
+            datetime.now(UTC) + timedelta(seconds=int(expires_in))
+            if expires_in is not None
+            else None
+        )
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        raise OAuthError("Invalid Google token response") from exc
+    return OAuthTokens(access_token, refresh_token or None, expires_at)
 
 
 async def refresh_access_token(
@@ -175,21 +161,7 @@ async def refresh_access_token(
     if resp.status_code >= 400:
         raise OAuthError(f"OAuth token refresh failed: HTTP {resp.status_code}")
 
-    payload = resp.json()
-    access_token = payload.get("access_token")
-    if not access_token:
-        raise OAuthError("OAuth refresh response missing access_token")
-    expires_in = payload.get("expires_in")
-    expires_at = (
-        datetime.now(UTC) + timedelta(seconds=int(expires_in))
-        if expires_in is not None
-        else None
-    )
-    return OAuthTokens(
-        access_token=access_token,
-        refresh_token=payload.get("refresh_token"),
-        expires_at=expires_at,
-    )
+    return _parse_tokens(resp)
 
 
 async def fetch_authorized_channel(
@@ -213,37 +185,58 @@ async def fetch_authorized_channel(
     if resp.status_code >= 400:
         raise OAuthError(f"YouTube channel lookup failed: HTTP {resp.status_code}")
 
-    items = resp.json().get("items") or []
-    if not items:
-        raise OAuthError("Connected Google account has no YouTube channel")
-    item = items[0]
-    channel_id = item.get("id") or ""
-    title = (item.get("snippet") or {}).get("title") or channel_id
-    if not channel_id:
-        raise OAuthError("Connected YouTube channel missing ID")
+    try:
+        items = resp.json()["items"]
+        if not isinstance(items, list) or len(items) != 1:
+            raise OAuthError("Google must authorize exactly one YouTube channel")
+        item = items[0]
+        channel_id = item["id"]
+        title = (item.get("snippet") or {}).get("title") or channel_id
+        if not isinstance(channel_id, str) or not 0 < len(channel_id) <= 64:
+            raise ValueError("Invalid channel ID")
+        if not isinstance(title, str) or not 0 < len(title) <= 255:
+            raise ValueError("Invalid channel title")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise OAuthError("Invalid YouTube channel response") from exc
     return channel_id, title
 
 
 async def revoke_google_token(
     token: str,
     client: httpx.AsyncClient | None = None,
-) -> None:
-    """Best-effort token revocation with Google OAuth."""
+) -> bool:
+    """Revoke the supplied credential without putting it in a URL."""
     try:
         if client is not None:
-            await client.post(GOOGLE_REVOKE_URL, params={"token": token}, timeout=10.0)
+            response = await client.post(GOOGLE_REVOKE_URL, data={"token": token}, timeout=10.0)
         else:
             async with httpx.AsyncClient(timeout=10.0) as owned_client:
-                await owned_client.post(GOOGLE_REVOKE_URL, params={"token": token})
+                response = await owned_client.post(GOOGLE_REVOKE_URL, data={"token": token})
     except httpx.HTTPError:
-        pass
+        return False
+    return response.is_success
 
 
-async def get_valid_access_token(db: AsyncSession, account: OAuthAccount) -> str:
-    """Return a valid decrypted access token, refreshing and persisting if expired."""
+async def get_valid_access_token(
+    db: AsyncSession, account: OAuthAccount, *, workspace_id: int | None = None
+) -> str:
+    """Refresh only the current credentials for the expected workspace and identity."""
+    channel_id = account.posting_channel_id
+    account = await db.scalar(
+        select(OAuthAccount)
+        .where(OAuthAccount.id == account.id, OAuthAccount.workspace_id == workspace_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if account is None or account.posting_channel_id != channel_id:
+        raise OAuthError("YouTube authorization changed. Reconnect in Settings.")
+
     now = datetime.now(UTC)
     if account.token_expires_at is None or account.token_expires_at > now + timedelta(seconds=60):
-        return decrypt_token(account.encrypted_access_token)
+        token = decrypt_token(account.encrypted_access_token)
+        # Release the credential row before the caller makes a provider request.
+        await db.commit()
+        return token
 
     if not account.encrypted_refresh_token:
         raise OAuthError("YouTube authorization expired and no refresh token is stored")

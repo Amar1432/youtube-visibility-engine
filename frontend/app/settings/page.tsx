@@ -7,12 +7,23 @@ import { AutomationSettingsCard } from "@/components/automation-settings-card";
 import { apiFetch, PublishingSettings, User } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 
+const oauthMessages = new Map([
+  ["connected", "YouTube account connected."],
+  ["cancelled", "Google authorization was canceled. You can try again anytime."],
+  ["invalid", "This connection request expired or was already used. Start a new connection."],
+  ["sign_in", "Sign in again, then start a new Google connection."],
+  ["already_linked", "This YouTube channel is already connected to another workspace."],
+  ["offline_required", "Google did not grant offline access. Reconnect and accept the requested permission."],
+  ["failed", "Could not connect to YouTube. Check that you chose a YouTube channel and granted the requested permission."],
+]);
+
 export default function SettingsPage() {
   const [settings, setSettings] = useState<PublishingSettings | null>(null);
   const [profile, setProfile] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oauthResult, setOAuthResult] = useState<string | null>(null);
 
   const [scheme, setScheme] = useState<"system" | "light" | "dark">(() => {
     if (typeof window === "undefined") return "system";
@@ -43,8 +54,31 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
+    const location = new URL(window.location.href);
+    const result = location.searchParams.get("oauth");
+    if (result) {
+      setOAuthResult(result);
+      location.searchParams.delete("oauth");
+      window.history.replaceState(window.history.state, "", location);
+    }
     loadSettings();
   }, []);
+
+  async function handleConnect() {
+    setBusy(true);
+    setError(null);
+    setOAuthResult(null);
+    try {
+      const { authorization_url } = await apiFetch<{ authorization_url: string }>(
+        "/api/oauth/youtube/start",
+        { method: "POST" },
+      );
+      window.location.assign(authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start Google connection");
+      setBusy(false);
+    }
+  }
 
   async function togglePublishing() {
     if (!settings) return;
@@ -69,8 +103,12 @@ export default function SettingsPage() {
     setBusy(true);
     setError(null);
     try {
-      await apiFetch("/api/oauth/youtube", { method: "DELETE" });
+      setOAuthResult(null);
+      const result = await apiFetch<{ status: string }>("/api/oauth/youtube", { method: "DELETE" });
       await loadSettings();
+      if (result.status === "disconnected_revoke_failed") {
+        setError("YouTube was disconnected here. To remove access in Google, review your Google Account connections.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to disconnect");
     } finally {
@@ -99,6 +137,14 @@ export default function SettingsPage() {
       )}
 
       <Card id="youtube-publishing" className="p-5 space-y-4">
+        {oauthResult && oauthMessages.has(oauthResult) && (
+          <p
+            role="status"
+            className={oauthResult === "connected" ? "text-sm text-muted" : "text-sm text-red-600 dark:text-red-400"}
+          >
+            {oauthMessages.get(oauthResult)}
+          </p>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-semibold">YouTube Publishing Account</h2>
@@ -137,10 +183,8 @@ export default function SettingsPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                disabled={busy || profile?.workspace_id != null}
-                onClick={() => {
-                  window.location.href = "/api/oauth/youtube/start";
-                }}
+                disabled={busy}
+                onClick={handleConnect}
               >
                 Reconnect YouTube
               </Button>
@@ -153,15 +197,11 @@ export default function SettingsPage() {
               </Button>
             </div>
           </div>
-        ) : profile?.workspace_id != null ? (
-          <p className="text-sm text-muted">YouTube connection for workspaces is coming in a later release.</p>
         ) : (
           <div>
             <Button
-              disabled={loading || !profile}
-              onClick={() => {
-                window.location.href = "/api/oauth/youtube/start";
-              }}
+              disabled={busy || loading || !profile}
+              onClick={handleConnect}
             >
               Connect YouTube Account
             </Button>

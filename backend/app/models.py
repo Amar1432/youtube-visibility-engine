@@ -385,6 +385,23 @@ class CommentReply(Base):
     comment: Mapped[Comment] = relationship(back_populates="replies")
 
 
+class YouTubeOAuthAttempt(Base):
+    """Latest Google connection attempt for a signed-in owner."""
+
+    __tablename__ = "youtube_oauth_attempts"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    state_digest: Mapped[str] = mapped_column(String(64))
+    session_digest: Mapped[str] = mapped_column(String(64))
+    encrypted_verifier: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class OAuthAccount(Base):
     """Optional connected Google/YouTube publishing account."""
 

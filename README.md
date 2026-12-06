@@ -10,6 +10,9 @@ The FastAPI backend owns app sign-in and password recovery. The legacy admin can
 
 Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. Test signup and recovery on a disposable deployment with `REGISTRATION_ENABLED=true`. Start at `/register`. After verification and sign-in, open **Workspace setup** to follow your first channel and continue to the approval queue. The migrated admin can add a verified address from **Settings**.
 
+In **Settings → YouTube Publishing Account**, connect Google and choose the YouTube channel shown after consent. Credentials are encrypted and linked to that workspace. Publishing stays disabled during this milestone. Reconnecting replaces the local credentials and clears pending confirmations. Disconnecting removes local credentials and requests revocation from Google. Replacement leaves the previous Google grant in place because Google revocation can invalidate other tokens for that same grant. [Google token revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+
+
 ## Workspace processing limits
 
 `WORKSPACE_FOLLOW_LIMIT` defaults to 20 active channels per workspace. `WORKSPACE_DAILY_GENERATION_LIMIT` defaults to 30 attempts per workspace and resets at midnight in Asia/Kolkata. Initial generation, retries and manual regeneration each use one attempt. An automatic replacement batch is part of its initial attempt.

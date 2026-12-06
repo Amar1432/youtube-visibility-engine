@@ -10,7 +10,15 @@ from sqlalchemy.orm import selectinload
 from app.auth import legacy_owner_migrated
 from app.config import get_settings
 from app.db import async_session_factory
-from app.models import AccountLink, Channel, Subscription, Video, WorkspaceFollow, WorkspaceVideo
+from app.models import (
+    AccountLink,
+    Channel,
+    Subscription,
+    Video,
+    WorkspaceFollow,
+    WorkspaceVideo,
+    YouTubeOAuthAttempt,
+)
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
 from app.services.replies import poll_workspace_replies, sync_comment_replies
@@ -415,6 +423,9 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
             )
             cleared_retries += retry_res.rowcount or 0
         await session.execute(delete(AccountLink).where(AccountLink.expires_at <= now))
+        await session.execute(
+            delete(YouTubeOAuthAttempt).where(YouTubeOAuthAttempt.expires_at <= now)
+        )
 
         await session.commit()
 

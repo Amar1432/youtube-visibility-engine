@@ -2,6 +2,7 @@ import secrets
 import time
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import Any
 
 import jwt
@@ -52,6 +53,7 @@ def create_access_token(
         "sub": str(user_id),
         "username": username,
         "session_version": session_version,
+        "jti": secrets.token_urlsafe(24),
         "type": "access",
         "iat": now,
         "exp": expire,
@@ -71,6 +73,10 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Unexpected token type")
     return payload
+
+
+def token_digest(value: str) -> str:
+    return sha256(value.encode("utf-8")).hexdigest()
 
 
 def generate_csrf_token() -> str:

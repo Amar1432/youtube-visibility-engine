@@ -1,18 +1,19 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_authenticated_user, require_csrf
 from app.config import get_settings
 from app.db import get_db
-from app.models import User, Workspace
+from app.models import User, Workspace, YouTubeOAuthAttempt
 from app.schemas import LoginRequest, LoginResponse, StatusResponse, UserResponse
 from app.security import (
     LoginRateLimiter,
     create_access_token,
     generate_csrf_token,
+    token_digest,
     verify_account_password,
 )
 
@@ -97,11 +98,21 @@ async def login(
 @router.post("/logout", response_model=StatusResponse)
 async def logout(
     response: Response,
-    _: Annotated[User, Depends(get_authenticated_user)],
+    request: Request,
+    user: Annotated[User, Depends(get_authenticated_user)],
     _csrf: Annotated[None, Depends(require_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StatusResponse:
     """Clear admin session and CSRF cookies."""
     settings = get_settings()
+    await db.execute(
+        delete(YouTubeOAuthAttempt).where(
+            YouTubeOAuthAttempt.user_id == user.id,
+            YouTubeOAuthAttempt.session_digest
+            == token_digest(request.cookies[settings.access_cookie_name]),
+        )
+    )
+    await db.commit()
     response.delete_cookie(
         key=settings.access_cookie_name,
         path="/",

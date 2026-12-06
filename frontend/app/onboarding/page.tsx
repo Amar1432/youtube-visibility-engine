@@ -105,7 +105,7 @@ export default function OnboardingPage() {
                   <Badge tone={settings?.connected ? "success" : "neutral"}>{settings?.connected ? "Connected" : "Optional"}</Badge>
                 </div>
                 <p className="mt-1 break-words text-sm text-muted">
-                  {settings?.connected ? `Connected as ${settings.posting_channel_name ?? "your channel"}.` : "Connect the channel you’ll use to publish approved comments when publishing opens."}
+                  {settings?.connected ? `Connected as ${settings.posting_channel_name ?? "your channel"}.` : "Connect the YouTube channel you’ll use for publishing."}
                 </p>
                 <Link href="/settings#youtube-publishing" className="mt-2 inline-block text-sm underline underline-offset-4">Publishing settings</Link>
               </div>

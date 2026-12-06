@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -21,6 +22,20 @@ from app.routes.videos import router as videos_router
 from app.routes.webhook import router as webhook_router
 from app.schemas import StatusResponse
 from app.services.app_settings import get_or_create_app_settings
+
+
+class _OAuthAccessFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Uvicorn's access log arguments include the raw path and query string.
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            target = record.args[2]
+            if isinstance(target, str):
+                path = target.partition("?")[0].rstrip("/")
+                return path != "/api/oauth/youtube/callback"
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_OAuthAccessFilter())
 
 
 @asynccontextmanager
