@@ -1,7 +1,21 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -29,6 +43,33 @@ class User(Base):
         nullable=False,
     )
 
+
+class Workspace(Base):
+    """Personal workspace owned by one user."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class WorkspaceFollow(Base):
+    """A workspace's monitoring preferences for a shared channel."""
+
+    __tablename__ = "workspace_follows"
+    __table_args__ = (Index("ix_workspace_follows_channel_active", "channel_id", "is_active"),)
+
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id"), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(String(100), server_default="")
+    monitoring_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
 
 
 class Channel(Base):
@@ -122,6 +163,7 @@ class Video(Base):
     """Detected YouTube upload and its processing state."""
 
     __tablename__ = "videos"
+    __table_args__ = (UniqueConstraint("id", "channel_id", name="uq_videos_id_channel"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     youtube_video_id: Mapped[str] = mapped_column(
@@ -178,12 +220,81 @@ class Video(Base):
     )
 
 
+class WorkspaceVideo(Base):
+    """Durable processing and generation state for one video's follower."""
+
+    __tablename__ = "workspace_videos"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "channel_id"],
+            ["workspace_follows.workspace_id", "workspace_follows.channel_id"],
+            name="fk_workspace_videos_follow",
+        ),
+        ForeignKeyConstraint(
+            ["video_id", "channel_id"],
+            ["videos.id", "videos.channel_id"],
+            name="fk_workspace_videos_source",
+        ),
+        Index("ix_workspace_videos_work", "processing_state", "next_retry_at", "detected_at"),
+    )
+
+    workspace_id: Mapped[int] = mapped_column(primary_key=True)
+    video_id: Mapped[int] = mapped_column(primary_key=True)
+    channel_id: Mapped[int] = mapped_column()
+    context_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_state: Mapped[str] = mapped_column(String(32), server_default="pending")
+    status_reason: Mapped[str | None] = mapped_column(Text)
+    retry_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    replacement_used: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# A comment row holds its reservation until cancellation, definite failure or reconciliation.
+_WORKSPACE_RESERVATION = (
+    "workspace_id IS NOT NULL AND state IN ('scheduled', 'publishing', 'uncertain', 'posted')"
+)
+
+
 class Comment(Base):
     """Generated or edited comment draft version for a video."""
 
     __tablename__ = "comments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "video_id"],
+            ["workspace_videos.workspace_id", "workspace_videos.video_id"],
+            name="fk_comments_workspace_video",
+        ),
+        CheckConstraint(
+            f"NOT ({_WORKSPACE_RESERVATION}) OR posting_channel_id IS NOT NULL",
+            name="ck_comments_workspace_reservation_identity",
+        ),
+        Index("ix_comments_workspace_video", "workspace_id", "video_id"),
+        Index(
+            "uq_comments_workspace_video_reservation",
+            "workspace_id",
+            "video_id",
+            unique=True,
+            postgresql_where=text(_WORKSPACE_RESERVATION),
+        ),
+        Index(
+            "uq_comments_identity_video_reservation",
+            "posting_channel_id",
+            "video_id",
+            unique=True,
+            postgresql_where=text(_WORKSPACE_RESERVATION),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Legacy rows stay unassigned until the owner migration.
+    workspace_id: Mapped[int | None] = mapped_column(Integer)
     video_id: Mapped[int] = mapped_column(
         ForeignKey("videos.id", ondelete="CASCADE"),
         nullable=False,
@@ -264,8 +375,17 @@ class OAuthAccount(Base):
     """Optional connected Google/YouTube publishing account."""
 
     __tablename__ = "oauth_accounts"
+    __table_args__ = (
+        Index(
+            "uq_oauth_accounts_workspace_posting_channel",
+            "posting_channel_id",
+            unique=True,
+            postgresql_where=text("workspace_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), unique=True)
     posting_channel_id: Mapped[str] = mapped_column(String(64), nullable=False)
     posting_channel_name: Mapped[str] = mapped_column(String(255), nullable=False)
     encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)
@@ -296,6 +416,7 @@ class AppSettings(Base):
     __tablename__ = "app_settings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), unique=True)
     reply_polling_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )

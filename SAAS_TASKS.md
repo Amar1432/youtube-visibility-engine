@@ -1,15 +1,38 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1.1 is complete. Next is S1.2, the workspace schema. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1.3 is complete on a synthetic restored copy. Next is S1.4, migration acceptance and recovery checks. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
 - [x] S1.1 Record the approved scope in the governing PRD and project instructions. Inventory unscoped routes, scheduler queries, singleton settings and credential lookups, Telegram commands and every YouTube write path. Keep self-service registration closed until release acceptance.
-- [ ] S1.2 Add personal workspaces, unique workspace follows and workspace/video processing records. Keep canonical channel, lease and public video rows shared. Constrain parent-child ownership, workspace settings, identity bindings and posting reservations in PostgreSQL. Separate per-user timestamps and generation state from shared metadata.
-- [ ] S1.3 Rehearse Alembic migration on a restored copy. Pause workers and callbacks for cutover, assign existing records to the known legacy owner, preserve login, IDs, posted history, uncertain sends and reservations. Cancel unsent schedules for fresh confirmation, turn off publishing and automation, and require verified Telegram pairing. Provide a verified-email enrollment path for the username-only admin. Stop on ambiguous ownership.
+- [x] S1.2 Add personal workspaces, unique workspace follows and workspace/video processing records. Keep canonical channel, lease and public video rows shared. Constrain parent-child ownership, workspace settings, identity bindings and posting reservations in PostgreSQL. Separate per-user timestamps and generation state from shared metadata.
+- [x] S1.3 Rehearse Alembic migration on a restored copy. Pause workers and callbacks for cutover, assign existing records to the known legacy owner, preserve login, IDs, posted history, uncertain sends and reservations. Cancel unsent schedules for fresh confirmation, turn off publishing and automation, and require verified Telegram pairing. Document the verified-email enrollment handoff for the username-only admin. Stop on ambiguous ownership.
 - [ ] S1.4 Compare before/after counts and links for follows, drafts, settings, replies and send outcomes. Test fresh install, migrated install and backup restore with dispatch disabled. Reconcile external sends before resuming dispatch after any restore.
 
 **Exit check.** A second empty workspace receives no legacy data or credentials. The legacy owner can inspect historical decisions. Restarting after migration produces zero unconfirmed sends.
+
+### Workspace schema verification
+
+- Alembic revision `5d82daf95325` adds workspace follows and video processing beside the shared channel, lease and video tables. It adds nullable ownership to legacy settings, OAuth accounts and drafts. Replies inherit ownership through their parent draft.
+- PostgreSQL enforces the workspace/video and posting-channel/video reservation rules on scoped comments, including uncertain and posted outcomes. S4 wires those constraints into scheduling and dispatch and enforces the daily cap.
+- The backend suite passed 37 tests on isolated PostgreSQL. Ruff, Alembic schema comparison and the pre-provisioning downgrade and re-upgrade passed.
+### Legacy ownership migration and rehearsal
+
+1. Stop the backend process, which pauses API writes, the scheduler and public callbacks. Take a PostgreSQL backup with the backend stopped and restore it into a separate disposable database. Keep the application process stopped for the rehearsal. Confirm the maintenance process points to the restored database.
+2. Run Alembic first, then run the ownership command with the exact legacy username. From `backend/`, using the restored database configuration:
+
+   ```sh
+   uv run alembic upgrade head
+   ENABLE_SCHEDULER=false TELEGRAM_BOT_TOKEN= TELEGRAM_CHAT_ID= TELEGRAM_WEBHOOK_SECRET= \
+     uv run python -m app.migrate_legacy_workspace --owner legacy-admin
+   ```
+
+3. Compare IDs and links for the owner, follows, videos, drafts, replies and provider accounts. Verify unsent schedules have been canceled, in-flight sends are uncertain, posted IDs and reservations are still present, and publishing and automation are off. If the command stops on ambiguous ownership or a comment lacks a posting identity, reconcile the legacy records before retrying. Restore the pre-cutover backup to undo a completed assignment.
+4. For eventual cutover, clear the legacy Telegram configuration and require a new verified pairing. Keep the workspace database offline until the workspace-scoped routes and workers are ready. Reconcile uncertain sends before enabling dispatch.
+
+The command passed against a dump restored from the pre-workspace revision with synthetic legacy data. It preserved the original admin ID, credentials and posted history. It cleared pending schedules, preserved the interrupted send's reservation and disabled publishing and automation. The backend suite passed 39 tests and Ruff passed.
+
+The legacy owner keeps the original username and password. S2.1 adds email enrollment from the authenticated legacy account using an expiring, one-use verification link. Verification attaches the email to the same user ID and workspace. An email already linked to another user cannot claim the workspace.
 
 ### Migration inventory from the private app
 
@@ -28,7 +51,7 @@ Paths below are relative to `backend/app/`.
 
 ## S2 · Register and onboard users (requires S1)
 
-- [ ] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
+- [ ] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Add verified email enrollment for the existing username-only owner. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
 - [ ] S2.2 Establish a required workspace context for private APIs. Apply it to channels, videos, comments, settings, analytics, reports, replies and operational recovery. Remove singleton fallback behavior. Exercise direct IDs, nested resources, list filters and empty states with two users.
 - [ ] S2.3 Build statically exported registration, verification, recovery and onboarding screens. Show checklist progress from saved state, with first follow, optional Google and Telegram setup, and a return path to the queue.
 

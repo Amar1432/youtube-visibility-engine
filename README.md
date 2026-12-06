@@ -2,6 +2,8 @@
 
 Private admin tool for monitoring public YouTube channels, generating ranked comment drafts, and explicitly publishing one confirmed comment per video.
 
+The SaaS delivery plan includes the offline legacy ownership migration and restore rehearsal. [Legacy workspace migration](SAAS_TASKS.md#legacy-ownership-migration-and-rehearsal)
+
 ## Local Backend Setup
 
 ### Prerequisites
