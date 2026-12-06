@@ -67,9 +67,7 @@ class Workspace(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class WorkspaceFollow(Base):
@@ -117,7 +115,6 @@ class Channel(Base):
         onupdate=func.now(),
         nullable=False,
     )
-
 
     subscription: Mapped["Subscription | None"] = relationship(
         back_populates="channel",
@@ -170,7 +167,6 @@ class Subscription(Base):
         onupdate=func.now(),
         nullable=False,
     )
-
 
     channel: Mapped[Channel] = relationship(back_populates="subscription")
 
@@ -227,7 +223,6 @@ class Video(Base):
         onupdate=func.now(),
         nullable=False,
     )
-
 
     channel: Mapped[Channel] = relationship(back_populates="videos")
     comments: Mapped[list["Comment"]] = relationship(
@@ -352,7 +347,6 @@ class Comment(Base):
         nullable=False,
     )
 
-
     video: Mapped[Video] = relationship(back_populates="comments")
     replies: Mapped[list["CommentReply"]] = relationship(
         back_populates="comment",
@@ -425,7 +419,6 @@ class OAuthAccount(Base):
     )
 
 
-
 class AppSettings(Base):
     """Singleton runtime automation and polling configuration."""
 
@@ -439,6 +432,7 @@ class AppSettings(Base):
     reply_check_interval_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=300, server_default="300"
     )
+    last_reply_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     publish_delay_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=60, server_default="60"
     )

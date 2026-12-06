@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import WorkspaceRead, WorkspaceWrite
 from app.db import get_db
-from app.models import Channel, Comment, Subscription, Video, WorkspaceFollow, WorkspaceVideo
+from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import (
     ChannelCreate,
     ChannelResponse,
@@ -17,12 +17,7 @@ from app.schemas import (
     StatusResponse,
     SubscriptionResponse,
 )
-from app.services.websub import (
-    WebSubError,
-    build_topic_url,
-    generate_hub_secret,
-    request_hub_subscription,
-)
+from app.services.subscriptions import lock_channel, send_hub_request, stage_hub_request
 from app.services.youtube import (
     YouTubeAPIError,
     YouTubeChannelInfo,
@@ -39,9 +34,17 @@ def _to_channel_response(
 ) -> ChannelResponse:
     preferences = follow if follow is not None else channel
     sub = channel.subscription
+    status_name = sub.status if sub is not None else None
+    if (
+        sub is not None
+        and sub.status == "active"
+        and sub.lease_expires_at is not None
+        and sub.lease_expires_at <= datetime.now(UTC)
+    ):
+        status_name = "expired"
     sub_resp = (
         SubscriptionResponse(
-            status=sub.status,
+            status=status_name or sub.status,
             lease_expires_at=sub.lease_expires_at,
             next_renewal_at=sub.next_renewal_at,
             last_error=sub.last_error,
@@ -112,81 +115,19 @@ async def create_channel(
     if workspace_id is not None:
         return await _create_follow(db, workspace_id, info, payload)
 
-    existing = (
-        await db.execute(
-            select(Channel)
-            .options(selectinload(Channel.subscription))
-            .where(Channel.youtube_channel_id == info.youtube_channel_id)
-        )
-    ).scalar_one_or_none()
-    if existing is not None and existing.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Channel is already monitored",
-        )
+    channel = await _lock_source(db, info)
+    if channel.is_active:
+        raise HTTPException(status_code=409, detail="Channel is already monitored")
 
-    now = datetime.now(UTC)
-    monitoring_start = payload.monitoring_started_at or now
+    monitoring_start = payload.monitoring_started_at or datetime.now(UTC)
     if monitoring_start.tzinfo is None:
         monitoring_start = monitoring_start.replace(tzinfo=UTC)
-
-    display_name = (payload.display_name or "").strip() or info.title
-    category = payload.category.strip()
-    topic_url = build_topic_url(info.youtube_channel_id)
-    hub_secret = generate_hub_secret()
-
-    if existing is not None:
-        channel = existing
-        channel.resolved_name = info.title
-        channel.display_name = display_name
-        channel.category = category
-        channel.monitoring_started_at = monitoring_start
-        channel.is_active = True
-        if channel.subscription is None:
-            channel.subscription = Subscription(
-                topic_url=topic_url,
-                status="pending",
-                pending_mode="subscribe",
-                pending_requested_at=now,
-                hub_secret=hub_secret,
-            )
-        else:
-            channel.subscription.topic_url = topic_url
-            channel.subscription.status = "pending"
-            channel.subscription.pending_mode = "subscribe"
-            channel.subscription.pending_requested_at = now
-            channel.subscription.hub_secret = hub_secret
-            channel.subscription.last_error = None
-    else:
-        channel = Channel(
-            youtube_channel_id=info.youtube_channel_id,
-            resolved_name=info.title,
-            display_name=display_name,
-            category=category,
-            monitoring_started_at=monitoring_start,
-            is_active=True,
-            subscription=Subscription(
-                topic_url=topic_url,
-                status="pending",
-                pending_mode="subscribe",
-                pending_requested_at=now,
-                hub_secret=hub_secret,
-            ),
-        )
-        db.add(channel)
-
-    await db.commit()
-    await db.refresh(channel, attribute_names=["subscription"])
-
-    try:
-        await request_hub_subscription(topic_url, "subscribe", hub_secret=hub_secret)
-    except WebSubError as exc:
-        if channel.subscription is not None:
-            channel.subscription.status = "failed"
-            channel.subscription.last_error = str(exc)
-            await db.commit()
-            await db.refresh(channel, attribute_names=["subscription"])
-
+    channel.resolved_name = info.title
+    channel.display_name = (payload.display_name or "").strip() or info.title
+    channel.category = payload.category.strip()
+    channel.monitoring_started_at = monitoring_start
+    channel.is_active = True
+    await _commit_lease_change(db, channel)
     return _to_channel_response(channel)
 
 
@@ -199,9 +140,7 @@ def _owned_follows(workspace_id: int):
     )
 
 
-async def _create_follow(
-    db: AsyncSession, workspace_id: int, info: YouTubeChannelInfo, payload: ChannelCreate
-) -> ChannelResponse:
+async def _lock_source(db: AsyncSession, info: YouTubeChannelInfo) -> Channel:
     await db.execute(
         insert(Channel)
         .values(
@@ -213,13 +152,26 @@ async def _create_follow(
         )
         .on_conflict_do_nothing(index_elements=[Channel.youtube_channel_id])
     )
-    channel = (
+    return (
         await db.execute(
             select(Channel)
-            .options(selectinload(Channel.subscription))
             .where(Channel.youtube_channel_id == info.youtube_channel_id)
+            .with_for_update()
         )
     ).scalar_one()
+
+
+async def _commit_lease_change(db: AsyncSession, channel: Channel) -> None:
+    operation = await stage_hub_request(db, channel)
+    await db.commit()
+    await send_hub_request(operation)
+    await db.refresh(channel, attribute_names=["subscription"])
+
+
+async def _create_follow(
+    db: AsyncSession, workspace_id: int, info: YouTubeChannelInfo, payload: ChannelCreate
+) -> ChannelResponse:
+    channel = await _lock_source(db, info)
     values = {
         "display_name": (payload.display_name or "").strip() or info.title,
         "category": payload.category.strip(),
@@ -238,7 +190,7 @@ async def _create_follow(
     )
     if follow is None:
         raise HTTPException(status_code=409, detail="Channel is already monitored")
-    await db.commit()
+    await _commit_lease_change(db, channel)
     return _to_channel_response(channel, follow)
 
 
@@ -319,6 +271,10 @@ async def delete_channel(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StatusResponse:
     """Deactivate a monitored channel immediately and request WebSub unsubscription."""
+    channel = await lock_channel(db, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
     if workspace_id is not None:
         _, follow = await _lock_follow(db, workspace_id, channel_id)
         follow.is_active = False
@@ -339,20 +295,12 @@ async def delete_channel(
             )
         )
         await _cancel_channel_posts(db, channel_id, workspace_id)
-        await db.commit()
+        await _commit_lease_change(db, channel)
         return StatusResponse(status="removed")
 
-    channel = (
-        await db.execute(
-            select(Channel)
-            .options(selectinload(Channel.subscription))
-            .where(Channel.id == channel_id, Channel.is_active.is_(True))
-        )
-    ).scalar_one_or_none()
-    if channel is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+    if not channel.is_active:
+        raise HTTPException(status_code=404, detail="Channel not found")
 
-    now = datetime.now(UTC)
     channel.is_active = False
 
     await db.execute(
@@ -371,22 +319,5 @@ async def delete_channel(
 
     await _cancel_channel_posts(db, channel_id, workspace_id)
 
-    topic_url: str | None = None
-    if channel.subscription is not None:
-        topic_url = channel.subscription.topic_url
-        channel.subscription.status = "unsubscribing"
-        channel.subscription.pending_mode = "unsubscribe"
-        channel.subscription.pending_requested_at = now
-        channel.subscription.next_renewal_at = None
-
-    await db.commit()
-
-    if topic_url is not None:
-        try:
-            await request_hub_subscription(topic_url, "unsubscribe")
-        except WebSubError as exc:
-            if channel.subscription is not None:
-                channel.subscription.last_error = str(exc)
-                await db.commit()
-
+    await _commit_lease_change(db, channel)
     return StatusResponse(status="removed")

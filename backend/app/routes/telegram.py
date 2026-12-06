@@ -19,6 +19,7 @@ from app.routes.comments import (
 from app.schemas import StatusResponse
 from app.services.oauth import OAuthError, get_valid_access_token
 from app.services.telegram import answer_callback_query, get_telegram_chat_ids, send_telegram_reply
+from app.services.workspace_videos import legacy_video
 from app.services.youtube import YouTubeAPIError, rate_video
 
 router = APIRouter(tags=["telegram"])
@@ -62,7 +63,9 @@ async def _create_and_schedule_custom_comment(
 
     video = (
         await db.execute(
-            select(Video).where(Video.youtube_video_id == youtube_video_id).with_for_update()
+            select(Video)
+            .where(Video.youtube_video_id == youtube_video_id, legacy_video())
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if video is None:

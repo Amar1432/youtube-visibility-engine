@@ -50,7 +50,7 @@ async def test_workspace_api_isolates_shared_sources_and_private_actions(client,
         fetch = AsyncMock(side_effect=lambda identifier: YouTubeChannelInfo(identifier, "Public"))
         monkeypatch.setattr("app.routes.channels.fetch_channel_info", fetch)
         subscribe = AsyncMock()
-        monkeypatch.setattr("app.routes.channels.request_hub_subscription", subscribe)
+        monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", subscribe)
         ids = []
         for api, headers, label in (
             (client, first_headers, "First label"),
@@ -65,7 +65,7 @@ async def test_workspace_api_isolates_shared_sources_and_private_actions(client,
             ids.append(response.json()["id"])
         assert ids[0] == ids[1]
         shared_id = ids[0]
-        subscribe.assert_not_awaited()
+        assert subscribe.await_count == 1
         private = await client.post(
             "/api/channels", headers=first_headers, json={"youtube_channel_id": "UC_private"}
         )

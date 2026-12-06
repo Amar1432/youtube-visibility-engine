@@ -10,6 +10,7 @@ from app.auth import WorkspaceRead
 from app.db import get_db
 from app.models import Channel, Comment, Subscription, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import AnalyticsResponse
+from app.services.workspace_videos import legacy_video
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -55,12 +56,20 @@ async def get_analytics(
         videos = (
             select(func.count())
             .select_from(Video)
-            .where(Video.detected_at >= start_utc, Video.detected_at < end_utc)
+            .where(
+                legacy_video(),
+                Video.detected_at >= start_utc,
+                Video.detected_at < end_utc,
+            )
         )
     else:
         subscriptions = subscriptions.join(
             WorkspaceFollow, Subscription.channel_id == WorkspaceFollow.channel_id
-        ).where(WorkspaceFollow.workspace_id == workspace_id, WorkspaceFollow.is_active.is_(True))
+        ).where(
+            WorkspaceFollow.workspace_id == workspace_id,
+            WorkspaceFollow.is_active.is_(True),
+            Subscription.lease_expires_at > datetime.now(UTC),
+        )
         videos = (
             select(func.count())
             .select_from(WorkspaceVideo)

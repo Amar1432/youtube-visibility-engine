@@ -1,21 +1,28 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
+from app.auth import legacy_owner_migrated
 from app.config import get_settings
 from app.db import get_db
 from app.jobs import schedule_early_renewal
 from app.models import Channel, Subscription, Video
+from app.services.subscriptions import (
+    has_followers,
+    lease_is_active,
+    send_hub_request,
+    stage_hub_request,
+)
 from app.services.websub import (
     WebSubError,
+    build_topic_url,
     compute_renewal_times,
-    parse_atom_entries,
+    parse_atom_delivery,
     verify_hub_signature,
 )
 
@@ -24,144 +31,137 @@ router = APIRouter(tags=["webhook"])
 
 @router.get("/webhook")
 async def verify_webhook(
+    background: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
-    hub_mode: Annotated[str, Query(alias="hub.mode")],
-    hub_topic: Annotated[str, Query(alias="hub.topic")],
-    hub_challenge: Annotated[str, Query(alias="hub.challenge")],
-    hub_lease_seconds: Annotated[int | None, Query(alias="hub.lease_seconds")] = None,
+    hub_mode: Annotated[Literal["subscribe", "unsubscribe"], Query(alias="hub.mode")],
+    hub_topic: Annotated[str, Query(alias="hub.topic", max_length=512)],
+    hub_challenge: Annotated[str, Query(alias="hub.challenge", min_length=1, max_length=512)],
+    hub_lease_seconds: Annotated[str | None, Query(alias="hub.lease_seconds")] = None,
 ) -> PlainTextResponse:
-    """Handle WebSub hub verification challenge for pending subscribe/unsubscribe."""
+    """Verify a pending hub operation while serialized with follow changes."""
+    channel = await db.scalar(
+        select(Channel)
+        .join(Subscription)
+        .where(Subscription.topic_url == hub_topic)
+        .with_for_update(of=Channel)
+    )
+    if channel is None or hub_topic != build_topic_url(channel.youtube_channel_id):
+        raise HTTPException(status_code=404, detail="Unknown subscription topic")
+
     sub = (
         await db.execute(
-            select(Subscription)
-            .options(selectinload(Subscription.channel))
-            .where(
-                Subscription.topic_url == hub_topic,
-                Subscription.pending_mode == hub_mode,
-            )
+            select(Subscription).where(Subscription.channel_id == channel.id).with_for_update()
         )
-    ).scalar_one_or_none()
-    if sub is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No matching pending subscription operation",
-        )
+    ).scalar_one()
+    if sub.pending_mode != hub_mode or sub.pending_requested_at is None:
+        raise HTTPException(status_code=404, detail="No matching pending subscription operation")
 
     now = datetime.now(UTC)
     if hub_mode == "subscribe":
-        if not sub.channel.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Channel is no longer active",
-            )
-        settings = get_settings()
-        granted_lease = hub_lease_seconds or settings.websub_lease_seconds
-        expires_at, renewal_at = compute_renewal_times(granted_lease, now=now)
+        if not await has_followers(db, channel.id):
+            raise HTTPException(status_code=404, detail="Channel is no longer monitored")
+        lease = hub_lease_seconds or ""
+        if not (lease.isascii() and lease.isdecimal() and len(lease) <= 10):
+            raise HTTPException(status_code=400, detail="A positive hub lease is required")
+        seconds = int(lease)
+        if not 0 < seconds <= 2_147_483_647:
+            raise HTTPException(status_code=400, detail="Invalid hub lease")
+    sub.pending_mode = None
+    sub.pending_requested_at = None
+    sub.last_error = None
+    sub.last_verified_at = now
+    if hub_mode == "subscribe":
         sub.status = "active"
-        sub.pending_mode = None
-        sub.last_error = None
-        sub.last_verified_at = now
-        sub.lease_seconds = granted_lease
-        sub.lease_expires_at = expires_at
-        sub.next_renewal_at = renewal_at
-    elif hub_mode == "unsubscribe":
+        sub.lease_seconds = seconds
+        sub.lease_expires_at, sub.next_renewal_at = compute_renewal_times(seconds, now=now)
+    else:
         sub.status = "unsubscribed"
-        sub.pending_mode = None
-        sub.last_error = None
-        sub.last_verified_at = now
+        sub.lease_seconds = None
         sub.lease_expires_at = None
         sub.next_renewal_at = None
-    else:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported hub.mode")
+        sub.hub_secret = None
+        operation = await stage_hub_request(db, channel)
+        if operation is not None:
+            background.add_task(send_hub_request, operation)
 
     await db.commit()
     if hub_mode == "subscribe" and sub.next_renewal_at is not None:
         schedule_early_renewal(sub.id, sub.next_renewal_at)
-    return PlainTextResponse(content=hub_challenge, status_code=status.HTTP_200_OK)
+    return PlainTextResponse(hub_challenge, headers={"X-Content-Type-Options": "nosniff"})
 
 
-@router.post("/webhook", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/webhook", status_code=202)
 async def receive_webhook(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
-    """Verify WebSub signature, safely parse Atom XML, and enqueue active-source videos."""
+    """Authenticate a current lease and persist each canonical upload once."""
     settings = get_settings()
     max_bytes = settings.websub_webhook_max_bytes
 
     content_length = request.headers.get("Content-Length")
     if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Webhook payload too large",
-                )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Content-Length"
-            ) from exc
+        if not content_length.isascii() or not content_length.isdecimal():
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if len(content_length) > 20 or int(content_length) > max_bytes:
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
 
-    body = await request.body()
-    if len(body) > max_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Webhook payload too large",
-        )
+    buffer = bytearray()
+    async for chunk in request.stream():
+        if len(buffer) + len(chunk) > max_bytes:
+            raise HTTPException(status_code=413, detail="Webhook payload too large")
+        buffer.extend(chunk)
+    body = bytes(buffer)
 
     try:
-        entries = parse_atom_entries(body)
+        topic, entries = parse_atom_delivery(body)
     except WebSubError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if not entries:
-        return Response(status_code=status.HTTP_202_ACCEPTED)
+        return Response(status_code=202)
+    channel_id = entries[0][0]
+    canonical_topic = build_topic_url(channel_id)
+    if (topic is not None and topic != canonical_topic) or any(
+        source != channel_id for source, _ in entries
+    ):
+        raise HTTPException(status_code=400, detail="Atom delivery must match one channel topic")
 
-    channel_ids = list({cid for cid, _ in entries})
-    result = await db.execute(
-        select(Channel)
-        .options(selectinload(Channel.subscription))
-        .where(Channel.youtube_channel_id.in_(channel_ids), Channel.is_active.is_(True))
+    channel = await db.scalar(
+        select(Channel).where(Channel.youtube_channel_id == channel_id).with_for_update()
     )
-    active_channels = {ch.youtube_channel_id: ch for ch in result.scalars().all()}
+    if channel is None or not await has_followers(db, channel.id):
+        return Response(status_code=202)
 
-    if not active_channels:
-        return Response(status_code=status.HTTP_202_ACCEPTED)
+    sub = await db.scalar(select(Subscription).where(Subscription.channel_id == channel.id))
+    if sub is None or sub.topic_url != canonical_topic:
+        return Response(status_code=202)
+    received_at = datetime.now(UTC)
+    if sub.last_verified_at is None or not lease_is_active(sub, received_at):
+        return Response(status_code=202)
 
-    sig_header = request.headers.get("X-Hub-Signature")
-    now = datetime.now(UTC)
+    if settings.websub_require_signature and (
+        sub.hub_secret is None
+        or not verify_hub_signature(body, request.headers.get("X-Hub-Signature"), sub.hub_secret)
+    ):
+        raise HTTPException(status_code=403, detail="Invalid or missing X-Hub-Signature")
 
-    rows_to_insert: list[dict] = []
-    for yt_channel_id, yt_video_id in entries:
-        channel = active_channels.get(yt_channel_id)
-        if channel is None:
-            continue
-
-        sub = channel.subscription
-        if settings.websub_require_signature and sub is not None and sub.hub_secret:
-            if not verify_hub_signature(body, sig_header, sub.hub_secret):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Invalid or missing X-Hub-Signature",
-                )
-
-        rows_to_insert.append(
-            {
-                "youtube_video_id": yt_video_id,
-                "channel_id": channel.id,
-                "detected_at": now,
-                "processing_state": "pending",
-                "retry_count": 0,
-            }
+    legacy_delivery = channel.is_active and not await legacy_owner_migrated(db)
+    await db.execute(
+        insert(Video)
+        .values(
+            [
+                {
+                    "youtube_video_id": video_id,
+                    "channel_id": channel.id,
+                    "detected_at": received_at,
+                    "processing_state": "pending" if legacy_delivery else "received",
+                    "retry_count": 0,
+                }
+                for _, video_id in entries
+            ]
         )
-
-    if rows_to_insert:
-        stmt = (
-            pg_insert(Video)
-            .values(rows_to_insert)
-            .on_conflict_do_nothing(index_elements=["youtube_video_id"])
-        )
-        await db.execute(stmt)
-        await db.commit()
-
-    return Response(status_code=status.HTTP_202_ACCEPTED)
+        .on_conflict_do_nothing(index_elements=[Video.youtube_video_id])
+    )
+    await db.commit()
+    return Response(status_code=202)

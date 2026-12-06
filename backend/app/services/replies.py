@@ -1,17 +1,69 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import exists, func, literal, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
 from app.auth import legacy_owner_migrated
 from app.db import async_session_factory
-from app.models import Comment, CommentReply, Video
+from app.models import AppSettings, Comment, CommentReply, Video, Workspace
 from app.services.app_settings import get_or_create_app_settings
 from app.services.telegram import send_reply_alert
 from app.services.youtube import YouTubeAPIError, fetch_comment_replies
 
 logger = logging.getLogger(__name__)
+
+
+def _recently_posted(cutoff: datetime):
+    return (
+        (Comment.state == "posted")
+        & Comment.youtube_comment_id.is_not(None)
+        & (func.coalesce(Comment.posted_at, Comment.created_at) >= cutoff)
+    )
+
+
+async def poll_workspace_replies() -> None:
+    """Poll due workspaces independently of the private install's scheduler settings."""
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=30)
+    async with async_session_factory() as session:
+        due = (
+            await session.scalars(
+                select(Workspace.id)
+                .outerjoin(AppSettings)
+                .where(
+                    func.coalesce(AppSettings.reply_polling_enabled, True),
+                    (AppSettings.last_reply_poll_at.is_(None))
+                    | (
+                        AppSettings.last_reply_poll_at
+                        + AppSettings.reply_check_interval_seconds * literal(timedelta(seconds=1))
+                        <= now
+                    ),
+                    exists().where(Comment.workspace_id == Workspace.id, _recently_posted(cutoff)),
+                )
+                .order_by(AppSettings.last_reply_poll_at.asc().nullsfirst(), Workspace.id)
+                .limit(100)
+            )
+        ).all()
+
+    for workspace_id in due:
+        async with async_session_factory.begin() as session:
+            app_settings = await get_or_create_app_settings(session, workspace_id)
+            app_settings = await session.scalar(
+                select(AppSettings)
+                .where(AppSettings.id == app_settings.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            interval = timedelta(seconds=app_settings.reply_check_interval_seconds)
+            if not app_settings.reply_polling_enabled or (
+                app_settings.last_reply_poll_at is not None
+                and app_settings.last_reply_poll_at + interval > now
+            ):
+                continue
+            app_settings.last_reply_poll_at = now
+        await sync_comment_replies(workspace_id=workspace_id)
 
 
 async def sync_comment_replies(
@@ -33,10 +85,7 @@ async def sync_comment_replies(
             .options(selectinload(Comment.video).selectinload(Video.channel))
             .where(
                 Comment.workspace_id == workspace_id,
-                Comment.state == "posted",
-                Comment.youtube_comment_id.is_not(None),
-                (Comment.posted_at >= cutoff)
-                | ((Comment.posted_at.is_(None)) & (Comment.created_at >= cutoff)),
+                _recently_posted(cutoff),
             )
             .order_by(Comment.id.desc())
             .limit(200)
@@ -56,46 +105,30 @@ async def sync_comment_replies(
             logger.warning("Failed to fetch YouTube comment replies: %s", exc)
             return {"checked_comments": len(by_yt_id), "new_replies": 0}
 
-        all_reply_ids = [
-            info.youtube_reply_id for reply_list in fetched.values() for info in reply_list
-        ]
-        if not all_reply_ids:
-            return {"checked_comments": len(by_yt_id), "new_replies": 0}
-
-        existing_ids = set(
-            (
-                await session.execute(
-                    select(CommentReply.youtube_reply_id).where(
-                        CommentReply.youtube_reply_id.in_(all_reply_ids)
-                    )
-                )
-            ).scalars()
-        )
-
         new_replies: list[tuple[Comment, CommentReply]] = []
         for yt_comment_id, reply_infos in fetched.items():
             comment = by_yt_id.get(yt_comment_id)
             if comment is None:
                 continue
             for info in reply_infos:
-                if info.youtube_reply_id in existing_ids:
-                    continue
-                existing_ids.add(info.youtube_reply_id)
-                reply_row = CommentReply(
-                    comment_id=comment.id,
-                    youtube_reply_id=info.youtube_reply_id,
-                    author_display_name=info.author_display_name,
-                    author_channel_id=info.author_channel_id,
-                    text=info.text,
-                    published_at=info.published_at,
+                reply_row = await session.scalar(
+                    insert(CommentReply)
+                    .values(
+                        comment_id=comment.id,
+                        youtube_reply_id=info.youtube_reply_id,
+                        author_display_name=info.author_display_name,
+                        author_channel_id=info.author_channel_id,
+                        text=info.text,
+                        published_at=info.published_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=[CommentReply.youtube_reply_id])
+                    .returning(CommentReply)
                 )
-                session.add(reply_row)
-                new_replies.append((comment, reply_row))
+                if reply_row is not None:
+                    new_replies.append((comment, reply_row))
 
         if not new_replies:
             return {"checked_comments": len(by_yt_id), "new_replies": 0}
-
-        await session.flush()
 
         for comment, reply_row in new_replies:
             is_self_reply = bool(

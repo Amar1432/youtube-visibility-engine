@@ -21,6 +21,7 @@ from app.models import (
     WorkspaceFollow,
     WorkspaceVideo,
 )
+from app.services.workspace_videos import legacy_video
 
 
 async def migrate_legacy_workspace(session: AsyncSession, username: str) -> int:
@@ -100,7 +101,7 @@ async def migrate_legacy_workspace(session: AsyncSession, username: str) -> int:
                 Video.replacement_used,
                 Video.next_retry_at,
                 Video.last_error,
-            ),
+            ).where(legacy_video()),
         )
     )
 

@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S2 is complete. Next is S3.1, shared WebSub subscriptions. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S3.2 is complete. Next is S3.3, follow and generation limits, fair scheduling and retry visibility. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -67,7 +67,7 @@ Paths below are relative to `backend/app/`.
 
 **S2.2 verification.** Two signed-in users shared one public source and video while keeping independent channel labels, queue context, drafts, replies, counts and settings. Known foreign IDs returned 404 on review and recovery routes, and unfollowing or rejecting in one workspace left the other workspace intact. All 44 backend tests and Ruff passed on isolated PostgreSQL.
 
-Scoped follows are persisted. WebSub lease activation and delivery fan-out follow in S3. New workspace publishing and Google connection stay closed until S4. An unmigrated legacy admin still uses explicitly unassigned records. Scheduled legacy processing and Telegram callbacks stop using the private-app flow once the legacy owner has a workspace.
+Scoped follows are persisted. WebSub lease activation and delivery fan-out are tracked in S3. New workspace publishing and Google connection stay closed until S4. An unmigrated legacy admin still uses explicitly unassigned records. Scheduled legacy processing and Telegram callbacks stop using the private-app flow once the legacy owner has a workspace.
 
 **S2.3 verification.** Next.js exported the registration, verification, recovery and onboarding routes. A local Chrome run used the real account API with captured email links and synthetic YouTube metadata. It exercised account creation, sign-in, a first follow that survived reload, navigation to the approval queue, and password reset at a mobile viewport. ESLint, the static build, Ruff and all 44 backend tests passed. Workspace setup shows the saved YouTube connection state and identifies Telegram as optional. The live connection and pairing flows are covered by S4 and S5.
 
@@ -75,9 +75,13 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out follo
 
 ## S3 · Monitor and draft per follower (requires S2)
 
-- [ ] S3.1 Split follow CRUD from shared WebSub lifecycle. Serialize first-follow/last-unfollow transitions, including re-follow during pending unsubscribe. Verify topic, signature and lease before accepting the applicable callback.
-- [ ] S3.2 Fetch shared metadata once per delivery-processing cycle. Persist replay-safe fan-out, then claim eligible workspace/video work with bounded retries. Use the owner's category, language, prompt and recent drafts. Scope review transitions, reply polling, reports and retention cleanup to their owner.
+- [x] S3.1 Split follow CRUD from shared WebSub lifecycle. Serialize first-follow/last-unfollow transitions, including re-follow during pending unsubscribe. Verify topic, signature and lease before accepting the applicable callback.
+- [x] S3.2 Fetch shared metadata once per delivery-processing cycle. Persist replay-safe fan-out, then claim eligible workspace/video work with bounded retries. Use the owner's category, language, prompt and recent drafts. Scope review transitions, reply polling, reports and retention cleanup to their owner.
 - [ ] S3.3 Stop pending work for a removed follow. Add configurable follow and generation limits, bounded batches and fair scheduling. Surface limit and retry states to the affected user.
+
+**S3.1 verification.** Two concurrent follows share one subscription. Removing the final follower requests unsubscribe. A re-follow during verification waits for the outstanding unsubscribe to finish or time out. The scheduler retries due requests from PostgreSQL. Verified deliveries require a current lease and the configured signature check. The callback stores canonical workspace deliveries in the `received` state for S3.2. All 46 backend tests and Ruff passed with a mocked hub. Live hub verification remains part of release acceptance. [WebSub verification and delivery](https://www.w3.org/TR/websub/#h-verification-details)
+
+**S3.2 verification.** One verified upload fetches metadata once and creates one durable item for each eligible follower. Replays and title updates preserve the original draft sets. Generation uses each workspace's category, language, prompt and recent drafts. Tests cover late follows, retry and restart recovery, a follow removed during generation, isolated reports and review actions, per-workspace reply polling and retention. All 50 backend tests and Ruff passed against isolated PostgreSQL with mocked providers.
 
 **Exit check.** Two users following the same source receive independent drafts and counts. Replay, a metadata update and restart preserve one initial set per eligible follower. Late follow skips old uploads. Removing one user during generation leaves the other user's work and lease intact.
 

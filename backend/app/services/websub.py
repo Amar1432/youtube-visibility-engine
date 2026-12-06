@@ -83,12 +83,10 @@ async def request_hub_subscription(
             async with httpx.AsyncClient(timeout=15.0) as owned_client:
                 response = await owned_client.post(settings.websub_hub_url, data=form_data)
     except httpx.HTTPError as exc:
-        raise WebSubError(f"WebSub hub network error: {exc}") from exc
+        raise WebSubError("WebSub hub network error") from exc
 
     if response.status_code >= 300:
-        raise WebSubError(
-            f"WebSub hub rejected {mode}: HTTP {response.status_code} {response.text[:200]}"
-        )
+        raise WebSubError(f"WebSub hub rejected {mode}: HTTP {response.status_code}")
 
 
 def verify_hub_signature(body: bytes, signature_header: str | None, secret: str) -> bool:
@@ -105,8 +103,8 @@ def verify_hub_signature(body: bytes, signature_header: str | None, secret: str)
     return hmac.compare_digest(expected, digest.strip().lower())
 
 
-def parse_atom_entries(xml_bytes: bytes) -> list[tuple[str, str]]:
-    """Safely parse bounded Atom XML and extract unique (channel_id, video_id) pairs."""
+def parse_atom_delivery(xml_bytes: bytes) -> tuple[str | None, list[tuple[str, str]]]:
+    """Extract the optional self topic and unique (channel_id, video_id) pairs."""
     try:
         root = DefusedET.fromstring(xml_bytes)
     except (DefusedXmlException, ParseError, ValueError) as exc:
@@ -114,6 +112,12 @@ def parse_atom_entries(xml_bytes: bytes) -> list[tuple[str, str]]:
 
     if root.tag != f"{{{ATOM_NS}}}feed":
         raise WebSubError("Unexpected XML root element; expected Atom feed")
+
+    topics = [
+        link.get("href") for link in root.findall(f"{{{ATOM_NS}}}link") if link.get("rel") == "self"
+    ]
+    if len(topics) > 1 or topics == [None]:
+        raise WebSubError("Invalid Atom self topic")
 
     entries: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
@@ -124,11 +128,11 @@ def parse_atom_entries(xml_bytes: bytes) -> list[tuple[str, str]]:
             continue
         channel_id = (channel_el.text or "").strip()
         video_id = (video_el.text or "").strip()
-        if not channel_id or not video_id:
+        if not (0 < len(channel_id) <= 64 and 0 < len(video_id) <= 32):
             continue
         pair = (channel_id, video_id)
         if pair not in seen:
             seen.add(pair)
             entries.append(pair)
 
-    return entries
+    return topics[0] if topics else None, entries

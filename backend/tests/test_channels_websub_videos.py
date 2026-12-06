@@ -78,8 +78,7 @@ async def test_channel_crud_websub_lifecycle_and_removal(
         hub_calls.append((mode, topic_url))
 
     monkeypatch.setattr("app.routes.channels.fetch_channel_info", fake_fetch_channel)
-    monkeypatch.setattr("app.routes.channels.request_hub_subscription", fake_hub)
-    monkeypatch.setattr("app.jobs.request_hub_subscription", fake_hub)
+    monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", fake_hub)
 
     # Invalid channel ID rejected
     bad = await client.post(
@@ -205,7 +204,7 @@ async def test_webhook_signature_xxe_and_concurrent_redelivery(
         "app.routes.channels.fetch_channel_info",
         AsyncMock(return_value=YouTubeChannelInfo("UC_SIG", "Signed Channel")),
     )
-    monkeypatch.setattr("app.routes.channels.request_hub_subscription", AsyncMock())
+    monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", AsyncMock())
 
     start_time = datetime.now(UTC) - timedelta(hours=1)
     ch = await client.post(
@@ -227,6 +226,17 @@ async def test_webhook_signature_xxe_and_concurrent_redelivery(
         secret = sub.hub_secret
         assert secret
 
+    assert (
+        await client.get(
+            "/webhook",
+            params={
+                "hub.mode": "subscribe",
+                "hub.topic": build_topic_url("UC_SIG"),
+                "hub.challenge": "signed-channel",
+                "hub.lease_seconds": "120",
+            },
+        )
+    ).status_code == 200
     body = _atom_payload("UC_SIG", "vid_new_1")
 
     # Missing or bad signature rejected before enqueueing
@@ -274,7 +284,7 @@ async def test_worker_eligibility_skips_retries_and_videos_api(
         "app.routes.channels.fetch_channel_info",
         AsyncMock(return_value=YouTubeChannelInfo("UC_WORK", "Worker Channel")),
     )
-    monkeypatch.setattr("app.routes.channels.request_hub_subscription", AsyncMock())
+    monkeypatch.setattr("app.services.subscriptions.request_hub_subscription", AsyncMock())
 
     ch = await client.post(
         "/api/channels",
