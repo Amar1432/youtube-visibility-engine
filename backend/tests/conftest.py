@@ -27,6 +27,7 @@ os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
 
 from app.db import async_session_factory, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.routes.accounts import account_rate_limiter  # noqa: E402
 from app.routes.auth import login_rate_limiter  # noqa: E402
 
 
@@ -44,16 +45,19 @@ def apply_migrations() -> None:
 async def clean_state() -> AsyncIterator[None]:
     """Reset database tables and rate limiter between tests."""
     login_rate_limiter.reset()
-    async with async_session_factory() as session:
-        await session.execute(
-            text(
-                "TRUNCATE TABLE app_settings, oauth_accounts, comment_replies, comments, videos, "
-                "subscriptions, channels, users RESTART IDENTITY CASCADE"
+    account_rate_limiter.reset()
+    try:
+        yield
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                text(
+                    "TRUNCATE TABLE account_links, app_settings, oauth_accounts, comment_replies, "
+                    "comments, videos, subscriptions, channels, users RESTART IDENTITY CASCADE"
+                )
             )
-        )
-        await session.commit()
-    yield
-    await engine.dispose()
+            await session.commit()
+        await engine.dispose()
 
 
 @pytest.fixture

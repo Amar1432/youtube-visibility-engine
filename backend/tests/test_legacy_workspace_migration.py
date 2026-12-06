@@ -10,6 +10,7 @@ from app.models import (
     Channel,
     Comment,
     CommentReply,
+    OAuthAccount,
     User,
     Video,
     Workspace,
@@ -21,7 +22,7 @@ from tests.test_workspace_schema import account, draft
 
 async def test_assign_legacy_records_and_disable_dispatch():
     now = datetime.now(UTC)
-    async with async_session_factory.begin() as session:
+    async with async_session_factory() as session:
         user = User(username="legacy", password_hash="original-hash")
         source = Channel(
             youtube_channel_id="source",
@@ -93,6 +94,23 @@ async def test_assign_legacy_records_and_disable_dispatch():
         assert oauth.encrypted_access_token == "test-placeholder"
         with pytest.raises(ValueError, match="Workspace data already exists"):
             await migrate_legacy_workspace(session, "legacy")
+
+        newcomer = User(username="newcomer", password_hash="other-hash")
+        session.add(newcomer)
+        await session.flush()
+        empty = Workspace(owner_user_id=newcomer.id)
+        session.add(empty)
+        await session.flush()
+
+        for model in (WorkspaceFollow, WorkspaceVideo, Comment, AppSettings, OAuthAccount):
+            assert not (
+                await session.scalars(select(model).where(model.workspace_id == empty.id))
+            ).all()
+
+        legacy_replies = await session.scalars(
+            select(CommentReply).join(Comment).where(Comment.workspace_id == workspace_id)
+        )
+        assert legacy_replies.one().id == reply.id
 
 
 async def test_ambiguous_owner_stops_migration():

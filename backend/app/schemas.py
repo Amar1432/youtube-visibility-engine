@@ -1,14 +1,50 @@
+import re
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+_EMAIL = re.compile(
+    r"[a-z0-9_+%'-]+(?:\.[a-z0-9_+%'-]+)*@"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+    re.ASCII,
+)
+
+
+class EmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        email = value.strip().lower()
+        if len(email.split("@", 1)[0]) > 64 or not _EMAIL.fullmatch(email):
+            raise ValueError("Invalid email address")
+        return email
 
 
 class LoginRequest(BaseModel):
-    """Credentials payload for admin login."""
+    """Credentials for a legacy username or verified email."""
 
-    username: str = Field(min_length=1, max_length=64)
+    username: str | None = Field(default=None, min_length=1, max_length=64)
+    email: str | None = Field(default=None, min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> "LoginRequest":
+        if (self.username is None) == (self.email is None):
+            raise ValueError("Specify either username or email")
+        if self.email is not None:
+            self.email = EmailRequest.normalize_email(self.email)
+        return self
+
+
+class AccountTokenRequest(BaseModel):
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class PasswordConfirmation(AccountTokenRequest):
+    password: str = Field(min_length=12, max_length=128)
 
 
 class LoginResponse(BaseModel):

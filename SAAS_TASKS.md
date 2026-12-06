@@ -1,13 +1,13 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1.3 is complete on a synthetic restored copy. Next is S1.4, migration acceptance and recovery checks. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S2.1 is complete. Next is S2.2, workspace-scoped API access. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
 - [x] S1.1 Record the approved scope in the governing PRD and project instructions. Inventory unscoped routes, scheduler queries, singleton settings and credential lookups, Telegram commands and every YouTube write path. Keep self-service registration closed until release acceptance.
 - [x] S1.2 Add personal workspaces, unique workspace follows and workspace/video processing records. Keep canonical channel, lease and public video rows shared. Constrain parent-child ownership, workspace settings, identity bindings and posting reservations in PostgreSQL. Separate per-user timestamps and generation state from shared metadata.
 - [x] S1.3 Rehearse Alembic migration on a restored copy. Pause workers and callbacks for cutover, assign existing records to the known legacy owner, preserve login, IDs, posted history, uncertain sends and reservations. Cancel unsent schedules for fresh confirmation, turn off publishing and automation, and require verified Telegram pairing. Document the verified-email enrollment handoff for the username-only admin. Stop on ambiguous ownership.
-- [ ] S1.4 Compare before/after counts and links for follows, drafts, settings, replies and send outcomes. Test fresh install, migrated install and backup restore with dispatch disabled. Reconcile external sends before resuming dispatch after any restore.
+- [x] S1.4 Compare before/after counts and links for follows, drafts, settings, replies and send outcomes. Test fresh install, migrated install and backup restore with dispatch disabled. Reconcile external sends before resuming dispatch after any restore.
 
 **Exit check.** A second empty workspace receives no legacy data or credentials. The legacy owner can inspect historical decisions. Restarting after migration produces zero unconfirmed sends.
 
@@ -16,6 +16,7 @@
 - Alembic revision `5d82daf95325` adds workspace follows and video processing beside the shared channel, lease and video tables. It adds nullable ownership to legacy settings, OAuth accounts and drafts. Replies inherit ownership through their parent draft.
 - PostgreSQL enforces the workspace/video and posting-channel/video reservation rules on scoped comments, including uncertain and posted outcomes. S4 wires those constraints into scheduling and dispatch and enforces the daily cap.
 - The backend suite passed 37 tests on isolated PostgreSQL. Ruff, Alembic schema comparison and the pre-provisioning downgrade and re-upgrade passed.
+
 ### Legacy ownership migration and rehearsal
 
 1. Stop the backend process, which pauses API writes, the scheduler and public callbacks. Take a PostgreSQL backup with the backend stopped and restore it into a separate disposable database. Keep the application process stopped for the rehearsal. Confirm the maintenance process points to the restored database.
@@ -34,6 +35,13 @@ The command passed against a dump restored from the pre-workspace revision with 
 
 The legacy owner keeps the original username and password. S2.1 adds email enrollment from the authenticated legacy account using an expiring, one-use verification link. Verification attaches the email to the same user ID and workspace. An email already linked to another user cannot claim the workspace.
 
+### Migration acceptance and restore recovery
+
+- A fresh database migrated to head and bootstrapped an admin. A separate backup from the pre-workspace revision migrated successfully, then the migrated database was backed up and restored again.
+- Compared IDs, relationships and retained fields for users, follows, WebSub leases, videos, drafts, settings, replies and posting identities. The original admin signed in on the restored copy and could read the report. A second workspace was empty when queried by ownership. Request-level isolation is covered by S2.2.
+- Two restored app startups kept the scheduler stopped. The recovery and dispatch functions made zero mocked YouTube writes. The approved draft, uncertain reservation and verified post each retained its expected outcome. All 39 backend tests and Ruff passed.
+- Reconciliation against real YouTube posts requires a production recovery window. The rehearsal used synthetic data and mocked outbound writes. [Restore and reconciliation procedure](DEPLOYMENT.md#restore-postgresql)
+
 ### Migration inventory from the private app
 
 Paths below are relative to `backend/app/`.
@@ -51,9 +59,11 @@ Paths below are relative to `backend/app/`.
 
 ## S2 · Register and onboard users (requires S1)
 
-- [ ] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Add verified email enrollment for the existing username-only owner. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
+- [x] S2.1 Implement email/password registration and atomic workspace provisioning, email verification/resend, recovery and session invalidation. Add verified email enrollment for the existing username-only owner. Reuse password hashing, HTTP-only sessions and CSRF protection. Handle repeated and concurrent requests, email delivery failure and expired links.
 - [ ] S2.2 Establish a required workspace context for private APIs. Apply it to channels, videos, comments, settings, analytics, reports, replies and operational recovery. Remove singleton fallback behavior. Exercise direct IDs, nested resources, list filters and empty states with two users.
 - [ ] S2.3 Build statically exported registration, verification, recovery and onboarding screens. Show checklist progress from saved state, with first follow, optional Google and Telegram setup, and a return path to the queue.
+
+**S2.1 verification.** The email account APIs passed concurrent registration and verification, replay, expiry, mail failure and retry, legacy enrollment, and session invalidation checks on PostgreSQL. All 43 backend tests, Ruff and Alembic schema comparison passed. Mail delivery was mocked. Public signup defaults off, and email-only accounts cannot access legacy routes. The browser flow and live email delivery remain scheduled for S2.3 and S6.3.
 
 **Exit check.** Two users register and resume separate workspaces after logout. Duplicate signups cannot provision another workspace for the same email. Unverified users cannot consume provider resources. Neither user can read or change the other's objects using a known ID.
 

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin_write
+from app.auth import get_authenticated_user, require_csrf
 from app.config import get_settings
 from app.db import get_db
 from app.models import User
@@ -13,7 +13,7 @@ from app.security import (
     LoginRateLimiter,
     create_access_token,
     generate_csrf_token,
-    verify_password,
+    verify_account_password,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -42,15 +42,24 @@ async def login(
             headers={"Retry-After": str(retry_after)},
         )
 
-    username = payload.username.strip()
-    result = await db.execute(select(User).where(User.username == username))
+    identity = (
+        User.email == payload.email
+        if payload.email is not None
+        else User.username == (payload.username or "").strip()
+    )
+    result = await db.execute(select(User).where(identity))
     user = result.scalar_one_or_none()
 
-    password_valid = verify_password(
+    password_valid = await verify_account_password(
         payload.password,
         user.password_hash if user is not None else None,
     )
-    if user is None or not user.is_active or not password_valid:
+    if (
+        user is None
+        or not user.is_active
+        or not password_valid
+        or ((payload.email is not None or user.username is None) and user.email_verified_at is None)
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -58,7 +67,10 @@ async def login(
 
     settings = get_settings()
     max_age = settings.jwt_expire_minutes * 60
-    access_token = create_access_token(user_id=user.id, username=user.username)
+    display_name = user.username or user.email or ""
+    access_token = create_access_token(
+        user_id=user.id, username=display_name, session_version=user.session_version
+    )
     csrf_token = generate_csrf_token()
 
     response.set_cookie(
@@ -79,13 +91,14 @@ async def login(
         path="/",
         max_age=max_age,
     )
-    return LoginResponse(id=user.id, username=user.username, csrf_token=csrf_token)
+    return LoginResponse(id=user.id, username=display_name, csrf_token=csrf_token)
 
 
 @router.post("/logout", response_model=StatusResponse)
 async def logout(
     response: Response,
-    _: Annotated[User, Depends(require_admin_write)],
+    _: Annotated[User, Depends(get_authenticated_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
 ) -> StatusResponse:
     """Clear admin session and CSRF cookies."""
     settings = get_settings()
@@ -105,6 +118,6 @@ async def logout(
 
 
 @router.get("/me", response_model=UserResponse)
-async def me(user: Annotated[User, Depends(get_current_user)]) -> UserResponse:
+async def me(user: Annotated[User, Depends(get_authenticated_user)]) -> UserResponse:
     """Return the currently authenticated admin."""
-    return UserResponse(id=user.id, username=user.username)
+    return UserResponse(id=user.id, username=user.username or user.email or "")

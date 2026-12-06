@@ -1,10 +1,14 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.db import async_session_factory, check_db_connection, engine
 from app.jobs import reschedule_reply_checker, start_scheduler, stop_scheduler
+from app.routes.accounts import router as accounts_router
 from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
@@ -43,8 +47,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/api/auth/"):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": [
+                    {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+                    for error in exc.errors()
+                ]
+            },
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router)
+api_router.include_router(accounts_router)
 api_router.include_router(channels_router)
 api_router.include_router(videos_router)
 api_router.include_router(comments_router)

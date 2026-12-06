@@ -221,10 +221,21 @@ docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > "backup_$
 
 ### Restore PostgreSQL
 
+Stop the backend and restore into a new database. The example uses a plain SQL backup and the new database name `yve_restore`.
+
 ```bash
 cd ~/youtube-visibility-engine
 source .env
 docker compose stop backend
-cat backup_YYYY-MM-DD.sql | docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-docker compose start backend
+docker compose exec -T db createdb -U "$POSTGRES_USER" yve_restore
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d yve_restore < backup_YYYY-MM-DD.sql
 ```
+
+Point the recovery process at the restored database and keep `ENABLE_SCHEDULER=false`. Keep public callbacks paused and clear the legacy Telegram credentials during recovery. If the restored database contains workspace data, use a backend version with workspace-scoped routes and workers before reopening access.
+
+#### Reconcile YouTube sends before resuming dispatch
+
+1. Compare saved posting identities, video IDs, comment IDs and timestamps with YouTube. Include activity between the backup timestamp and shutdown because restored rows can predate a successful send.
+2. Review every restored scheduled, in-flight or uncertain send. If YouTube confirms a match, preserve its verified comment ID and reservation. If a scheduled send definitely never left the app, cancel it and require a fresh Publish confirmation. Resolve a confirmed non-delivery through manual recovery. Leave inconclusive sends blocked.
+3. If a post exists on YouTube and its local record is missing, reconstruct and verify the posting record and reservation before enabling dispatch for that identity. Keep publishing disabled for any identity whose history remains unresolved.
+4. Confirm the recovered counts and outcomes, then resume the scheduler. Enable publishing only for reconciled identities.

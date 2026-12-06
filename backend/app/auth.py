@@ -12,11 +12,11 @@ from app.models import User
 from app.security import decode_access_token
 
 
-async def get_current_user(
+async def get_authenticated_user(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
-    """Validate the HTTP-only session cookie and return the active admin user."""
+    """Validate the HTTP-only session cookie and return the active user."""
     settings = get_settings()
     token = request.cookies.get(settings.access_cookie_name)
     if not token:
@@ -38,11 +38,20 @@ async def get_current_user(
         select(User).where(User.id == user_id, User.is_active.is_(True))
     )
     user = result.scalar_one_or_none()
-    if user is None:
+    if user is None or user.session_version != payload.get("session_version", 0):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session",
         )
+    return user
+
+
+async def get_current_user(
+    user: Annotated[User, Depends(get_authenticated_user)],
+) -> User:
+    """Restrict legacy routes until they enforce workspace ownership."""
+    if user.username is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace access closed")
     return user
 
 

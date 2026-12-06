@@ -4,6 +4,12 @@ Private admin tool for monitoring public YouTube channels, generating ranked com
 
 The SaaS delivery plan includes the offline legacy ownership migration and restore rehearsal. [Legacy workspace migration](SAAS_TASKS.md#legacy-ownership-migration-and-rehearsal)
 
+## SaaS account setup
+
+The FastAPI backend owns app sign-in and password recovery. The legacy admin can still sign in with a username. New accounts use verified email and choose their password when they redeem the verification link. Google OAuth is a separate connection for YouTube publishing.
+
+Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. The registration and recovery APIs can be tested on a disposable deployment. The browser screens for email links are part of S2.3.
+
 ## Local Backend Setup
 
 ### Prerequisites
@@ -132,9 +138,4 @@ Verify all three services (`db`, `backend`, `nginx`) are healthy and `https://yo
 docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > backup_$(date +%F).sql
 ```
 
-**Restore:**
-```bash
-docker compose stop backend
-cat backup_YYYY-MM-DD.sql | docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-docker compose start backend
-```
+Restore into a new database with the backend stopped. Reconcile YouTube sends before resuming dispatch. [Restore and recovery steps](DEPLOYMENT.md#restore-postgresql)

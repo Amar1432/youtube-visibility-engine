@@ -3,12 +3,12 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.db import async_session_factory
-from app.models import Channel, Subscription, Video
+from app.models import AccountLink, Channel, Subscription, Video
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
 from app.services.replies import sync_comment_replies
@@ -349,6 +349,7 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
             .values(last_error=None, next_retry_at=None, claimed_at=None)
         )
         cleared_retries = retry_res.rowcount or 0
+        await session.execute(delete(AccountLink).where(AccountLink.expires_at <= now))
 
         await session.commit()
 

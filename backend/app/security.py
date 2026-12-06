@@ -5,11 +5,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
+from anyio import CapacityLimiter
+from anyio.to_thread import run_sync
 from pwdlib import PasswordHash
 
 from app.config import get_settings
 
 _password_hash = PasswordHash.recommended()
+_PASSWORD_LIMITER = CapacityLimiter(1)
 _DUMMY_HASH = _password_hash.hash("dummy-password-for-timing-mitigation")
 
 
@@ -26,10 +29,20 @@ def verify_password(plain_password: str, password_hash: str | None) -> bool:
     return _password_hash.verify(plain_password, password_hash)
 
 
+async def hash_account_password(password: str) -> str:
+    return await run_sync(hash_password, password, limiter=_PASSWORD_LIMITER)
+
+
+async def verify_account_password(password: str, password_hash: str | None) -> bool:
+    return await run_sync(verify_password, password, password_hash, limiter=_PASSWORD_LIMITER)
+
+
 def create_access_token(
     user_id: int,
     username: str,
     expires_delta: timedelta | None = None,
+    *,
+    session_version: int = 0,
 ) -> str:
     """Create a short-lived signed JWT access token."""
     settings = get_settings()
@@ -38,6 +51,7 @@ def create_access_token(
     payload = {
         "sub": str(user_id),
         "username": username,
+        "session_version": session_version,
         "type": "access",
         "iat": now,
         "exp": expire,
