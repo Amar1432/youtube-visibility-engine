@@ -613,7 +613,7 @@ async def _publish_target(
     if (
         comment.state != "approved"
         or comment.approved_at is None
-        or (workspace_id is not None and comment.approved_text != comment.text)
+        or comment.approved_text != comment.text
     ):
         raise HTTPException(status_code=409, detail="Approve the current draft before publishing")
     if await reserved_video(db, comment, account.posting_channel_id):
@@ -644,23 +644,22 @@ async def preview_publish_comment(
     )
 
 
-async def perform_publish_comment(
-    db: AsyncSession,
+@router.post("/{comment_id}/publish", response_model=CommentResponse)
+async def publish_comment(
     comment_id: int,
-    delay_seconds: int = 60,
-    *,
-    workspace_id: int | None = None,
-    confirmation: str | None = None,
-) -> Comment:
-    """Reserve capacity and schedule the exact approved version for delayed dispatch."""
+    payload: PublishCommentRequest,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Reserve capacity and schedule the exact version confirmed in the web queue."""
     comment, account = await _publish_target(db, comment_id, workspace_id, lock=True)
-    if (workspace_id is not None or confirmation is not None) and (
-        not confirmation or not matches_publish_confirmation(confirmation, comment, account)
+    if not payload.confirmation or not matches_publish_confirmation(
+        payload.confirmation, comment, account
     ):
         raise HTTPException(
             status_code=409, detail="Publish confirmation changed or expired. Open Publish again."
         )
-    due_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
+    due_at = datetime.now(UTC) + timedelta(seconds=payload.delay_seconds)
     used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
     if used >= get_settings().daily_publish_limit:
         raise HTTPException(
@@ -677,26 +676,7 @@ async def perform_publish_comment(
     comment.last_error = None
     await db.commit()
     await db.refresh(comment)
-    return comment
-
-
-@router.post("/{comment_id}/publish", response_model=CommentResponse)
-async def publish_comment(
-    comment_id: int,
-    payload: PublishCommentRequest,
-    workspace_id: WorkspaceWrite,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
-    """Confirm and schedule one approved comment version with a 30–300 second delay."""
-    return _to_comment_response(
-        await perform_publish_comment(
-            db,
-            comment_id,
-            delay_seconds=payload.delay_seconds,
-            workspace_id=workspace_id,
-            confirmation=payload.confirmation,
-        )
-    )
+    return _to_comment_response(comment)
 
 
 @router.post("/{comment_id}/cancel", response_model=CommentResponse)
@@ -758,6 +738,13 @@ async def recover_uncertain_comment(
         await close_published_alternatives(db, comment)
     elif payload.outcome == "confirmed_not_sent":
         reset_to_approved(comment, "Confirmed non-delivery. Confirm Publish again.")
+        if workspace_id is None and (
+            comment.approved_at is None or comment.approved_text != comment.text
+        ):
+            comment.state = "pending_review"
+            comment.approved_at = None
+            comment.approved_text = None
+            comment.last_error = "Confirmed non-delivery. Review this draft before publishing."
     else:
         comment.last_error = "Inconclusive verification; send remains blocked"
 

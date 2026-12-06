@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Channel, Comment, OAuthAccount, Video, WorkspaceFollow, WorkspaceVideo
+from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import (
     VALID_TONES,
@@ -21,13 +21,10 @@ from app.services.nebius import (
     generate_initial_drafts,
     request_replacement_drafts,
 )
-from app.services.oauth import OAuthError, get_valid_access_token
-from app.services.publishing import count_daily_capacity_used
 from app.services.subscriptions import lock_channel
 from app.services.telegram import TelegramDraftItem, send_drafts_alert
 from app.services.workspace_telegram import enqueue_alert
 from app.services.workspace_videos import eligible_follow
-from app.services.youtube import YouTubeAPIError, rate_video
 
 logger = logging.getLogger(__name__)
 
@@ -329,50 +326,12 @@ async def generate_drafts_for_video(
     await session.commit()
 
     if workspace_id is None and saved_comments:
-        app_settings = await get_or_create_app_settings(session, workspace_id)
-        if app_settings.auto_like_enabled or app_settings.auto_reply_enabled:
-            account = (
-                await session.execute(
-                    select(OAuthAccount).where(OAuthAccount.workspace_id.is_(None)).limit(1)
-                )
-            ).scalar_one_or_none()
-            if account is not None and account.publishing_enabled:
-                if app_settings.auto_like_enabled:
-                    try:
-                        token = await get_valid_access_token(session, account)
-                        await rate_video(token, video.youtube_video_id, rating="like")
-                    except (OAuthError, YouTubeAPIError) as exc:
-                        logger.warning(
-                            "Auto-like failed for video %s: %s", video.youtube_video_id, exc
-                        )
-
-                if app_settings.auto_reply_enabled:
-                    used = await count_daily_capacity_used(session, account.posting_channel_id)
-                    if used < settings.daily_publish_limit:
-                        best = max(
-                            saved_comments,
-                            key=lambda c: (c.relevance_score, c.rank_score, -c.id),
-                        )
-                        sched_now = datetime.now(UTC)
-                        best.state = "scheduled"
-                        best.approved_at = sched_now
-                        best.approved_text = best.text
-                        best.confirmed_text = best.text
-                        best.posting_channel_id = account.posting_channel_id
-                        best.posting_identity = account.posting_channel_name
-                        best.due_at = sched_now + timedelta(
-                            seconds=app_settings.publish_delay_seconds
-                        )
-                        best.last_error = None
-                        await session.commit()
-
         await send_drafts_alert(
             channel_name=channel.display_name,
             video_title=title,
             youtube_video_id=video.youtube_video_id,
             drafts=[
                 TelegramDraftItem(
-                    comment_id=c.id,
                     tone=c.tone,
                     rank_score=c.rank_score,
                     text=c.text,

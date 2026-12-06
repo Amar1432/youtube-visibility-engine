@@ -39,8 +39,8 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             reply_polling_enabled=app_settings.reply_polling_enabled,
             reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
             publish_delay_seconds=app_settings.publish_delay_seconds,
-            auto_reply_enabled=app_settings.auto_reply_enabled,
-            auto_like_enabled=app_settings.auto_like_enabled,
+            auto_reply_enabled=False,
+            auto_like_enabled=False,
             comment_language=app_settings.comment_language,
             custom_generation_prompt=app_settings.custom_generation_prompt,
             default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
@@ -57,8 +57,8 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         reply_polling_enabled=app_settings.reply_polling_enabled,
         reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
         publish_delay_seconds=app_settings.publish_delay_seconds,
-        auto_reply_enabled=app_settings.auto_reply_enabled,
-        auto_like_enabled=app_settings.auto_like_enabled,
+        auto_reply_enabled=False,
+        auto_like_enabled=False,
         comment_language=app_settings.comment_language,
         custom_generation_prompt=app_settings.custom_generation_prompt,
         default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
@@ -82,9 +82,9 @@ async def update_settings_state(
     workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettingsResponse:
-    """Update publishing switch, automation toggles, or polling/delay intervals."""
-    if workspace_id is not None and (payload.auto_reply_enabled or payload.auto_like_enabled):
-        raise HTTPException(status_code=409, detail="This setting is unavailable")
+    """Update publishing, generation, and reply polling settings."""
+    if payload.auto_reply_enabled or payload.auto_like_enabled:
+        raise HTTPException(status_code=409, detail="Automatic YouTube writes are unavailable")
     app_settings = await get_or_create_app_settings(db, workspace_id)
 
     if payload.publishing_enabled is not None:
@@ -110,10 +110,6 @@ async def update_settings_state(
         app_settings.reply_check_interval_seconds = payload.reply_check_interval_seconds
     if payload.publish_delay_seconds is not None:
         app_settings.publish_delay_seconds = payload.publish_delay_seconds
-    if payload.auto_reply_enabled is not None:
-        app_settings.auto_reply_enabled = payload.auto_reply_enabled
-    if payload.auto_like_enabled is not None:
-        app_settings.auto_like_enabled = payload.auto_like_enabled
     if payload.comment_language is not None:
         app_settings.comment_language = payload.comment_language
     if "custom_generation_prompt" in payload.model_fields_set:

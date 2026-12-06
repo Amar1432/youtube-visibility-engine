@@ -392,8 +392,7 @@ async def _review_from_telegram(
     message = callback.get("message")
     callback_id, data = callback.get("id"), callback.get("data")
     if (
-        not binding.review_callbacks_enabled
-        or binding.chat_confirmed_at is None
+        binding.chat_confirmed_at is None
         or not isinstance(message, dict)
         or not isinstance(callback_id, str)
         or not 0 < len(callback_id) <= 128
@@ -403,40 +402,81 @@ async def _review_from_telegram(
     chat_id = _private_sender(message.get("chat"), callback.get("from"))
     if chat_id is None or chat_id != binding.chat_id:
         return Response(status_code=204)
-    now = datetime.now(UTC)
-    message_date = message.get("date")
-    review = parse_review_data(binding, data)
-    if (
-        review is None
-        or type(message_date) is not int
-        or not (now - REVIEW_LIFETIME).timestamp() <= message_date <= now.timestamp() + 60
-    ):
-        text = "This review button has expired. Open the review queue."
-    elif not await record_update(db, binding, update_id):
-        text = "This review was already handled."
+    if data.startswith("like:"):
+        text = "Video likes are unavailable in this app."
+    elif not binding.review_callbacks_enabled:
+        if data.partition(":")[0] not in ("approve", "reject"):
+            return Response(status_code=204)
+        text = "Continue in the web review queue."
     else:
-        action, comment_id = review
-        try:
-            async with db.begin_nested():
-                if action == "a":
-                    await perform_approve_comment(
-                        db, comment_id, workspace_id=binding.workspace_id, commit=False
-                    )
-                    text = "Draft approved. Open the web queue to confirm publishing."
-                else:
-                    await perform_reject_comment(
-                        db, comment_id, workspace_id=binding.workspace_id, commit=False
-                    )
-                    text = "Draft rejected."
-        except HTTPException:
-            text = "This draft can no longer be reviewed here. Open the web queue."
-        await db.commit()
+        now = datetime.now(UTC)
+        message_date = message.get("date")
+        review = parse_review_data(binding, data)
+        if (
+            review is None
+            or type(message_date) is not int
+            or not (now - REVIEW_LIFETIME).timestamp() <= message_date <= now.timestamp() + 60
+        ):
+            text = "This review button has expired. Open the review queue."
+        elif not await record_update(db, binding, update_id):
+            text = "This review was already handled."
+        else:
+            action, comment_id = review
+            try:
+                async with db.begin_nested():
+                    if action == "a":
+                        await perform_approve_comment(
+                            db, comment_id, workspace_id=binding.workspace_id, commit=False
+                        )
+                        text = "Draft approved. Open the web queue to confirm publishing."
+                    else:
+                        await perform_reject_comment(
+                            db, comment_id, workspace_id=binding.workspace_id, commit=False
+                        )
+                        text = "Draft rejected."
+            except HTTPException:
+                text = "This draft can no longer be reviewed here. Open the web queue."
+            await db.commit()
 
     # Telegram can perform a Bot API method from the webhook response.
     return JSONResponse({
         "method": "answerCallbackQuery",
         "callback_query_id": callback_id,
         "text": text,
+    })
+
+
+async def _legacy_command_from_telegram(
+    db: AsyncSession, binding: TelegramBinding, update_id: int, message: object
+) -> Response:
+    if (
+        binding.chat_confirmed_at is None
+        or not isinstance(message, dict)
+        or not isinstance(text := message.get("text"), str)
+    ):
+        return Response(status_code=204)
+    chat_id = _private_sender(message.get("chat"), message.get("from"))
+    if chat_id is None or chat_id != binding.chat_id:
+        return Response(status_code=204)
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@", 1)[0].lower() if parts else ""
+    if command not in ("/comment", "/like"):
+        return Response(status_code=204)
+    if not await record_update(db, binding, update_id):
+        return Response(status_code=204)
+    await db.commit()
+    if command == "/like":
+        reply_text = "Video likes are unavailable in this app."
+    else:
+        queue_url = get_settings().public_base_url.rstrip("/") + "/queue"
+        reply_text = (
+            f"Add your draft in the web review queue and confirm Publish there. {queue_url}"
+        )
+    return JSONResponse({
+        "method": "sendMessage",
+        "chat_id": chat_id,
+        "text": reply_text,
+        "link_preview_options": {"is_disabled": True},
     })
 
 
@@ -466,8 +506,14 @@ async def receive_telegram_update(webhook_id: UUID, request: Request, db: Db) ->
     ):
         return Response(status_code=204)
     callback = update.get("callback_query")
-    candidate = _private_pair_message(update.get("message"))
-    if candidate is None and not isinstance(callback, dict):
+    message = update.get("message")
+    candidate = _private_pair_message(message)
+    is_legacy_cmd = (
+        isinstance(message, dict)
+        and isinstance(msg_text := message.get("text"), str)
+        and msg_text.lstrip().startswith(("/comment", "/like"))
+    )
+    if candidate is None and not isinstance(callback, dict) and not is_legacy_cmd:
         return Response(status_code=204)
     binding = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
     if binding is None:
@@ -487,4 +533,5 @@ async def receive_telegram_update(webhook_id: UUID, request: Request, db: Db) ->
             binding.chat_label = label
             binding.pairing_code_digest = None
             await db.commit()
-    return Response(status_code=204)
+        return Response(status_code=204)
+    return await _legacy_command_from_telegram(db, binding, update_id, message)

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink, ThumbsUp } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { apiFetch, VideoItem } from "@/lib/api";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Card } from "@/components/ui";
 import { formatKolkataDateTime } from "@/lib/utils";
 
 function stateTone(state: string) {
@@ -19,22 +19,6 @@ export default function VideosPage() {
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [likingId, setLikingId] = useState<number | null>(null);
-  const [likedIds, setLikedIds] = useState<Record<number, boolean>>({});
-
-  async function handleLike(videoId: number) {
-    setLikingId(videoId);
-    setError(null);
-    try {
-      await apiFetch(`/api/videos/${videoId}/like`, { method: "POST" });
-      setLikedIds((prev) => ({ ...prev, [videoId]: true }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to like video");
-    } finally {
-      setLikingId(null);
-    }
-  }
-
   useEffect(() => {
     apiFetch<VideoItem[]>("/api/videos")
       .then(setVideos)
@@ -101,14 +85,6 @@ export default function VideosPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    disabled={likingId === v.id}
-                    onClick={() => handleLike(v.id)}
-                  >
-                    <ThumbsUp className="h-3.5 w-3.5" />
-                    {likedIds[v.id] ? "Liked" : likingId === v.id ? "Liking..." : "Like"}
-                  </Button>
                   <a
                     href={v.video_url}
                     target="_blank"

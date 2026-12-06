@@ -9,6 +9,7 @@ from app.db import async_session_factory
 from app.models import AppSettings, Channel, Comment, OAuthAccount, Video
 from app.services import draft_generation
 from app.services.oauth import encrypt_token
+from app.services.publishing import dispatch_due_comments
 from app.setup_admin import ensure_admin_user
 
 
@@ -32,26 +33,32 @@ async def test_automation_settings_defaults_and_update(client: AsyncClient) -> N
     assert data["reply_check_interval_seconds"] == 300
     assert data["publish_delay_seconds"] == 60
 
+    for setting in ("auto_reply_enabled", "auto_like_enabled"):
+        refused = await client.patch(
+            "/api/settings", headers={"X-CSRF-Token": csrf}, json={setting: True}
+        )
+        assert refused.status_code == 409
+
     upd = await client.patch(
         "/api/settings",
         headers={"X-CSRF-Token": csrf},
         json={
             "reply_check_interval_seconds": 900,
             "publish_delay_seconds": 45,
-            "auto_reply_enabled": True,
-            "auto_like_enabled": True,
+            "auto_reply_enabled": False,
+            "auto_like_enabled": False,
         },
     )
     assert upd.status_code == 200
     updated = upd.json()
     assert updated["reply_check_interval_seconds"] == 900
     assert updated["publish_delay_seconds"] == 45
-    assert updated["auto_reply_enabled"] is True
-    assert updated["auto_like_enabled"] is True
+    assert updated["auto_reply_enabled"] is False
+    assert updated["auto_like_enabled"] is False
 
 
 @pytest.mark.asyncio
-async def test_auto_reply_picks_most_relevant_and_auto_likes(
+async def test_generation_ignores_stale_automatic_write_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC)
@@ -131,15 +138,16 @@ async def test_auto_reply_picks_most_relevant_and_auto_likes(
             }
         ),
     )
-    mock_rate = AsyncMock()
-    monkeypatch.setattr(draft_generation, "rate_video", mock_rate)
-    monkeypatch.setattr(draft_generation, "send_drafts_alert", AsyncMock(return_value=True))
+    alert = AsyncMock(return_value=True)
+    post = AsyncMock()
+    monkeypatch.setattr(draft_generation, "send_drafts_alert", alert)
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
 
     async with async_session_factory() as session:
         await draft_generation.generate_drafts_for_video(session, video_id)
-
-    assert mock_rate.await_count == 1
-    assert mock_rate.await_args.args[1] == "vid_auto_1"
+        assert await dispatch_due_comments(session) == 0
+    alert.assert_awaited_once()
+    post.assert_not_awaited()
 
     async with async_session_factory() as session:
         comments = (
@@ -148,13 +156,7 @@ async def test_auto_reply_picks_most_relevant_and_auto_likes(
             )
         ).scalars().all()
         assert len(comments) == 2
-        scheduled = [c for c in comments if c.state == "scheduled"]
-        pending = [c for c in comments if c.state == "pending_review"]
-        assert len(scheduled) == 1
-        assert len(pending) == 1
-        assert scheduled[0].tone == "curious"
-        assert scheduled[0].relevance_score == 97
-        assert scheduled[0].due_at is not None
+        assert all(c.state == "pending_review" and c.due_at is None for c in comments)
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,6 @@
 # Implementation Plan
 
-The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5.2 is complete with mocked Telegram. The next task is S5.3, retiring legacy Telegram write actions. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
+The [SaaS scope](SAAS_PRD.md) is approved. S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. The next task is S6.1, account closure, deletion, retention and pre-release configuration. See the [SaaS delivery plan and migration inventory](SAAS_TASKS.md).
 
 ## Private MVP deployment progress
 

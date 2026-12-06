@@ -33,8 +33,6 @@ export interface PublishingSettings {
   reply_polling_enabled: boolean;
   reply_check_interval_seconds: number;
   publish_delay_seconds: number;
-  auto_reply_enabled: boolean;
-  auto_like_enabled: boolean;
   comment_language: "english" | "hindi" | "hinglish";
   custom_generation_prompt: string | null;
   default_generation_prompt: string;

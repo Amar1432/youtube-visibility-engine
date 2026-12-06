@@ -135,30 +135,11 @@ Fill in `.env` with placeholders replaced by your real values:
 5. WebSub channel upload notifications use:
    - `https://your-domain.example/webhook`
 
-### 5.2 Telegram Bot Webhook & Commands (Optional)
+### 5.2 Telegram Alerts (Optional)
 
-Register the webhook and bot command menu after `nginx` and `backend` are running:
+Connect and pair each workspace bot in **Settings → Telegram alerts**. The app registers the webhook when you connect the bot. Draft review can happen in Telegram. Confirm every YouTube post in the signed-in web queue.
 
-```bash
-# Register webhook
-curl -fsS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "https://your-domain.example/telegram/webhook",
-    "secret_token": "<TELEGRAM_WEBHOOK_SECRET>",
-    "allowed_updates": ["message", "callback_query"]
-  }'
-
-# Register slash commands
-curl -fsS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setMyCommands" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "commands": [
-      {"command": "like", "description": "Like a video (/like <video_id_or_url>)"},
-      {"command": "comment", "description": "Schedule a custom comment (/comment <video_id_or_url> <text>)"}
-    ]
-  }'
-```
+For an older private install, remove the legacy bot’s command menu with Telegram’s `deleteMyCommands`. Old buttons and commands only provide guidance until the legacy owner migrates. [Telegram Bot API command settings](https://core.telegram.org/bots/api#deletemycommands)
 
 ---
 
@@ -191,10 +172,11 @@ COPYFILE_DISABLE=1 tar -czf - backend/app backend/migrations frontend/app fronte
   ssh <vm-user>@<vm-host> 'cd ~/youtube-visibility-engine && tar -xzf -'
 ```
 
-2. Rebuild, apply migrations, and restart services in order (run migrations before restarting `backend`, and restart `nginx` if `backend` was recreated so Nginx refreshes upstream container DNS):
+2. Stop the backend before upgrading so the old scheduler and Telegram webhook handlers are paused. The upgrade returns unsent legacy schedules to review and keeps any interrupted sends blocked for manual verification. Rebuild, apply migrations, and restart services in order.
 
 ```bash
 cd ~/youtube-visibility-engine
+docker compose stop backend
 docker compose build backend nginx
 docker compose run --rm backend uv run --no-sync alembic upgrade head
 docker compose up -d --no-deps backend nginx

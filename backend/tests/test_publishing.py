@@ -94,9 +94,16 @@ async def _seed_oauth_and_approved_comment(
             rank_score=81,
             state="pending_review",
         )
+        c1.approved_text = c1.text
         session.add_all([c1, c2])
         await session.commit()
         return c1.id, c2.id, ch.id
+
+
+async def _confirmation(client: AsyncClient, comment_id: int) -> str:
+    preview = await client.get(f"/api/comments/{comment_id}/publish-preview")
+    assert preview.status_code == 200, preview.text
+    return preview.json()["confirmation"]
 
 
 async def test_oauth_flow_settings_and_disconnect(
@@ -170,17 +177,23 @@ async def test_publish_double_click_cancel_and_dispatch_success(
     csrf = await _login_admin(client)
     c1_id, c2_id, _ = await _seed_oauth_and_approved_comment(publishing_enabled=True)
 
+    missing = await client.post(
+        f"/api/comments/{c1_id}/publish", headers={"X-CSRF-Token": csrf}, json={"delay_seconds": 60}
+    )
+    assert missing.status_code == 409
+    confirmation = await _confirmation(client, c1_id)
+
     # Concurrent double-click publish: only one succeeds
     r1, r2 = await asyncio.gather(
         client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 60},
+            json={"delay_seconds": 60, "confirmation": confirmation},
         ),
         client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 60},
+            json={"delay_seconds": 60, "confirmation": confirmation},
         ),
     )
     assert sorted([r1.status_code, r2.status_code]) == [200, 409]
@@ -193,11 +206,21 @@ async def test_publish_double_click_cancel_and_dispatch_success(
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["state"] == "approved"
 
+    stale = await client.post(
+        f"/api/comments/{c1_id}/publish",
+        headers={"X-CSRF-Token": csrf},
+        json={"delay_seconds": 30, "confirmation": confirmation},
+    )
+    assert stale.status_code == 409
+
     # Re-publish and fast-forward due_at for dispatch
     pub_resp = await client.post(
         f"/api/comments/{c1_id}/publish",
         headers={"X-CSRF-Token": csrf},
-        json={"delay_seconds": 30},
+        json={
+            "delay_seconds": 30,
+            "confirmation": await _confirmation(client, c1_id),
+        },
     )
     assert pub_resp.status_code == 200
 
@@ -234,17 +257,16 @@ async def test_publish_double_click_cancel_and_dispatch_success(
         await client.post(
             f"/api/comments/{custom_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 30},
+            json={
+                "delay_seconds": 30,
+                "confirmation": await _confirmation(client, custom_id),
+            },
         )
     ).status_code == 200
 
-    # Like video from UI endpoint
-    rate_mock = AsyncMock()
-    monkeypatch.setattr("app.routes.videos.rate_video", rate_mock)
+    # A cached UI cannot send a video rating.
     like_resp = await client.post("/api/videos/1/like", headers={"X-CSRF-Token": csrf})
-    assert like_resp.status_code == 200
-    assert like_resp.json() == {"status": "liked"}
-    assert rate_mock.await_count == 1
+    assert like_resp.status_code == 404
 
 
 async def test_stale_checks_identity_change_and_daily_cap(
@@ -258,7 +280,10 @@ async def test_stale_checks_identity_change_and_daily_cap(
         await client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 30},
+            json={
+                "delay_seconds": 30,
+                "confirmation": await _confirmation(client, c1_id),
+            },
         )
     ).status_code == 200
 
@@ -289,7 +314,10 @@ async def test_stale_checks_identity_change_and_daily_cap(
         await client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 30},
+            json={
+                "delay_seconds": 30,
+                "confirmation": await _confirmation(client, c1_id),
+            },
         )
     ).status_code == 200
 
@@ -325,7 +353,10 @@ async def test_uncertain_timeout_restart_block_and_manual_recovery(
         await client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 30},
+            json={
+                "delay_seconds": 30,
+                "confirmation": await _confirmation(client, c1_id),
+            },
         )
     ).status_code == 200
 
@@ -408,7 +439,10 @@ async def test_interrupted_in_flight_and_disabled_comments_failure(
         await client.post(
             f"/api/comments/{c1_id}/publish",
             headers={"X-CSRF-Token": csrf},
-            json={"delay_seconds": 30},
+            json={
+                "delay_seconds": 30,
+                "confirmation": await _confirmation(client, c1_id),
+            },
         )
     ).status_code == 200
     async with async_session_factory() as session:
@@ -425,3 +459,72 @@ async def test_interrupted_in_flight_and_disabled_comments_failure(
         c1 = (await session.execute(select(Comment).where(Comment.id == c1_id))).scalar_one()
         assert c1.state == "failed"
         assert "disabled" in (c1.last_error or "").lower()
+
+
+async def test_legacy_upgrade_retires_unfinished_schedules_and_keeps_uncertain_sends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from app.models import AppSettings
+    from tests.test_workspace_publishing import seed_queue
+
+    migration = import_module("migrations.versions.7e8209de53fa_retire_legacy_youtube_writes")
+    [[workspace_id], _] = await seed_queue()
+    legacy_id, in_flight_id, _ = await _seed_oauth_and_approved_comment()
+    now = datetime.now(UTC)
+    async with async_session_factory.begin() as session:
+        legacy = await session.get(Comment, legacy_id)
+        in_flight = await session.get(Comment, in_flight_id)
+        scoped = await session.get(Comment, workspace_id)
+        accounts = {a.workspace_id: a for a in (await session.scalars(select(OAuthAccount))).all()}
+        for comment in (legacy, in_flight, scoped):
+            account = accounts[comment.workspace_id]
+            comment.state = "scheduled"
+            comment.approved_at = now - timedelta(minutes=5)
+            comment.approved_text = comment.text
+            comment.confirmed_text = comment.text
+            comment.publish_revision = 1
+            comment.posting_channel_id = account.posting_channel_id
+            comment.posting_authorization_version = account.authorization_version
+            comment.due_at = now + timedelta(minutes=5)
+        in_flight.in_flight_at = now
+        session.add(AppSettings(auto_reply_enabled=True, auto_like_enabled=True))
+
+    def run_migration(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    async with async_session_factory.begin() as session:
+        connection = await session.connection()
+        await connection.run_sync(run_migration)
+
+    post = AsyncMock()
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
+    async with async_session_factory() as session:
+        legacy = await session.get(Comment, legacy_id)
+        in_flight = await session.get(Comment, in_flight_id)
+        scoped = await session.get(Comment, workspace_id)
+        settings = await session.scalar(select(AppSettings))
+        assert legacy.state == "pending_review" and legacy.due_at is None
+        assert legacy.approved_text is None and legacy.posting_authorization_version is None
+        assert in_flight.state == "uncertain" and in_flight.in_flight_at == now
+        assert in_flight.posting_channel_id == "UC_POSTER"
+        assert scoped.state == "scheduled" and scoped.posting_authorization_version is not None
+        assert not settings.auto_like_enabled and not settings.auto_reply_enabled
+
+        # Even a restored legacy schedule without recorded authorization cannot dispatch.
+        legacy.state = "scheduled"
+        legacy.approved_at = now - timedelta(minutes=5)
+        legacy.approved_text = legacy.text
+        legacy.confirmed_text = legacy.text
+        legacy.posting_channel_id = "UC_POSTER"
+        legacy.due_at = now - timedelta(seconds=1)
+        await session.commit()
+        assert await dispatch_due_comments(session) == 0
+        await session.refresh(legacy)
+        assert legacy.state == "approved" and legacy.due_at is None
+    post.assert_not_awaited()

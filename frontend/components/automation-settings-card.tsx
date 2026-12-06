@@ -32,12 +32,6 @@ export function AutomationSettingsCard({
   const [delaySeconds, setDelaySeconds] = useState<number>(
     initialSettings?.publish_delay_seconds ?? 60,
   );
-  const [autoReply, setAutoReply] = useState<boolean>(
-    initialSettings?.auto_reply_enabled ?? false,
-  );
-  const [autoLike, setAutoLike] = useState<boolean>(
-    initialSettings?.auto_like_enabled ?? false,
-  );
   const [commentLanguage, setCommentLanguage] = useState<
     "english" | "hindi" | "hinglish"
   >(initialSettings?.comment_language ?? "english");
@@ -55,8 +49,6 @@ export function AutomationSettingsCard({
     setPollingEnabled(res.reply_polling_enabled);
     setPollSeconds(res.reply_check_interval_seconds);
     setDelaySeconds(res.publish_delay_seconds);
-    setAutoReply(res.auto_reply_enabled);
-    setAutoLike(res.auto_like_enabled);
     setCommentLanguage(res.comment_language);
     setPromptText(
       res.custom_generation_prompt ?? res.default_generation_prompt ?? "",
@@ -99,14 +91,12 @@ export function AutomationSettingsCard({
             Math.min(86400, pollSeconds),
           ),
           publish_delay_seconds: Math.max(30, Math.min(300, delaySeconds)),
-          auto_reply_enabled: autoReply,
-          auto_like_enabled: autoLike,
           comment_language: commentLanguage,
           custom_generation_prompt: customPromptPayload,
         }),
       });
       syncFromResponse(updated);
-      setSavedMsg("Automation, language, prompt, and polling settings saved.");
+      setSavedMsg("Draft and publishing settings saved.");
       onUpdated?.(updated);
     } catch (err) {
       setError(
@@ -132,11 +122,10 @@ export function AutomationSettingsCard({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="font-semibold">
-            Automation, Language, Prompt &amp; Polling
+            Drafts, Publishing &amp; Reply Polling
           </h2>
           <p className="text-sm text-muted">
-            Configure comment language, generation prompt, reply polling,
-            publish delay, and opt-in auto-reply / auto-like.
+            Set the draft language and prompt, publish delay, and reply polling interval.
           </p>
         </div>
         {settings && (
@@ -147,13 +136,6 @@ export function AutomationSettingsCard({
           </Badge>
         )}
       </div>
-
-      {!settings?.publishing_enabled && (autoReply || autoLike) && (
-        <p className="text-xs text-amber-700 dark:text-amber-300">
-          Note: Auto-reply and auto-like only execute while a YouTube account is
-          connected and Publishing is enabled in Settings.
-        </p>
-      )}
 
       {error && (
         <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
@@ -222,12 +204,12 @@ export function AutomationSettingsCard({
             className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
           />
           <p className="mt-1 text-xs text-muted">
-            Delay before an auto-scheduled comment is posted to YouTube.
+            Delay between confirming Publish and sending the comment to YouTube.
           </p>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div>
         <label className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer">
           <input
             type="checkbox"
@@ -243,39 +225,6 @@ export function AutomationSettingsCard({
           </div>
         </label>
 
-        <label className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoReply}
-            onChange={(e) => setAutoReply(e.target.checked)}
-            className="mt-0.5 h-4 w-4"
-          />
-          <div className="text-sm">
-            <span className="font-medium block">
-              Auto-reply (most relevant)
-            </span>
-            <span className="text-xs text-muted">
-              Automatically schedules the highest-relevance draft on new
-              videos.
-            </span>
-          </div>
-        </label>
-
-        <label className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoLike}
-            onChange={(e) => setAutoLike(e.target.checked)}
-            className="mt-0.5 h-4 w-4"
-          />
-          <div className="text-sm">
-            <span className="font-medium block">Auto-like new videos</span>
-            <span className="text-xs text-muted">
-              Automatically likes newly processed videos from monitored
-              channels.
-            </span>
-          </div>
-        </label>
       </div>
 
       <div className="space-y-2">

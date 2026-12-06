@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink, ThumbsUp } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import {
   apiFetch,
   CommentGroup,
@@ -49,22 +49,6 @@ export default function QueuePage() {
   );
   const [recoveryYtId, setRecoveryYtId] = useState("");
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
-  const [likingVideoId, setLikingVideoId] = useState<number | null>(null);
-  const [likedVideoIds, setLikedVideoIds] = useState<Record<number, boolean>>({});
-
-  async function handleLikeVideo(videoId: number) {
-    setLikingVideoId(videoId);
-    setError(null);
-    try {
-      await apiFetch(`/api/videos/${videoId}/like`, { method: "POST" });
-      setLikedVideoIds((prev) => ({ ...prev, [videoId]: true }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to like video");
-    } finally {
-      setLikingVideoId(null);
-    }
-  }
-
   async function handleAddCustomComment(videoId: number) {
     const text = (customTexts[videoId] ?? "").trim();
     if (!text) return;
@@ -258,18 +242,6 @@ export default function QueuePage() {
                   )}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    disabled={likingVideoId === group.video_id || !pubSettings?.connected}
-                    onClick={() => handleLikeVideo(group.video_id)}
-                  >
-                    <ThumbsUp className="h-3.5 w-3.5" />
-                    {likedVideoIds[group.video_id]
-                      ? "Liked"
-                      : likingVideoId === group.video_id
-                        ? "Liking..."
-                        : "Like"}
-                  </Button>
                   <a
                     href={group.video_url}
                     target="_blank"

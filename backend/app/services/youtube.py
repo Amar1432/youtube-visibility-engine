@@ -225,35 +225,6 @@ async def post_top_level_comment(
     return comment_id
 
 
-async def rate_video(
-    access_token: str,
-    youtube_video_id: str,
-    rating: str = "like",
-    client: httpx.AsyncClient | None = None,
-) -> None:
-    """Rate a YouTube video (e.g. 'like') using the connected OAuth account."""
-    settings = get_settings()
-    url = f"{settings.youtube_api_base_url.rstrip('/')}/videos/rate"
-    headers = {"Authorization": f"Bearer {access_token}"}
-    params = {"id": youtube_video_id, "rating": rating}
-
-    try:
-        if client is not None:
-            response = await client.post(url, headers=headers, params=params, timeout=15.0)
-        else:
-            async with httpx.AsyncClient(timeout=15.0) as owned_client:
-                response = await owned_client.post(url, headers=headers, params=params)
-    except httpx.HTTPError as exc:
-        raise YouTubeAPIError(f"Network error rating video: {exc}") from exc
-
-    if response.status_code == 401:
-        raise YouTubePublishError("auth_expired", "YouTube authorization expired or revoked")
-    if response.status_code >= 400:
-        raise YouTubePublishError(
-            "rate_failed", f"YouTube rejected video rating: HTTP {response.status_code}"
-        )
-
-
 @dataclass(slots=True)
 class CommentReplyInfo:
     """Normalized reply metadata from YouTube Data API."""

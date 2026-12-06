@@ -51,7 +51,6 @@ async def telegram_api(
 
 @dataclass(slots=True)
 class TelegramDraftItem:
-    comment_id: int | None
     tone: str
     rank_score: int
     text: str
@@ -116,7 +115,7 @@ async def send_drafts_alert(
     drafts: list[TelegramDraftItem],
     client: httpx.AsyncClient | None = None,
 ) -> bool:
-    """Send a best-effort Telegram alert with ranked drafts and Approve/Reject buttons."""
+    """Send a legacy draft alert with a button to open the web review queue."""
     chat_ids = get_telegram_chat_ids()
     if not chat_ids or not drafts:
         return False
@@ -129,39 +128,15 @@ async def send_drafts_alert(
         f"New video from {channel_name}",
         f"Title: {video_title or youtube_video_id}",
         f"Watch: {video_url}",
-        f"Review/Publish: {queue_url}",
         "",
         "Draft replies (AI estimate):",
     ]
-    keyboard_rows: list[list[dict[str, str]]] = [
-        [
-            {
-                "text": "Like Video",
-                "callback_data": f"like:{youtube_video_id}",
-            }
-        ]
-    ]
     for idx, d in enumerate(drafts, start=1):
         lines.append(f"{idx}. [{d.tone} · {d.rank_score}/100] {d.text}")
-        if d.comment_id is not None:
-            keyboard_rows.append(
-                [
-                    {
-                        "text": f"Approve & Publish #{idx} ({d.tone})",
-                        "callback_data": f"approve:{d.comment_id}",
-                    },
-                    {
-                        "text": f"Reject #{idx}",
-                        "callback_data": f"reject:{d.comment_id}",
-                    },
-                ]
-            )
-
-    reply_markup = {"inline_keyboard": keyboard_rows} if keyboard_rows else None
     return await _send_message_to_chats(
         chat_ids,
         "\n".join(lines),
-        reply_markup=reply_markup,
+        reply_markup={"inline_keyboard": [[{"text": "Open review queue", "url": queue_url}]]},
         client=client,
     )
 

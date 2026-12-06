@@ -83,13 +83,15 @@ async def pairing(api, headers):
     return response.json()["command"]
 
 
-async def deliver(api, webhook, command, *, chat_id=900, chat_type="private", sender_id=None):
+async def deliver(
+    api, webhook, command, *, chat_id=900, chat_type="private", sender_id=None, update_id=None
+):
     url, headers = webhook
     return await api.post(
         url,
         headers=headers,
         json={
-            "update_id": next(PAIR_UPDATES),
+            "update_id": next(PAIR_UPDATES) if update_id is None else update_id,
             "message": {
                 "chat": {"id": chat_id, "type": chat_type},
                 "from": {
@@ -478,3 +480,60 @@ async def test_pending_alerts_recheck_pairing_preferences_and_old_webhooks(clien
     assert len(telegram.deliveries()) == 1
     async with async_session_factory() as db:
         assert await db.scalar(select(TelegramAlert)) is None
+
+
+async def test_legacy_buttons_and_commands_are_retired_on_workspace_webhooks(client, monkeypatch):
+    telegram = FakeTelegram(monkeypatch)
+    [[comment_id], _] = await seed_queue()
+    headers = await sign_in(client, username="legacy")
+    hook = await connect_chat(client, headers, telegram, FIRST_TOKEN, 900)
+
+    # Legacy callback buttons on a review-enabled workspace webhook cannot approve, reject, or like.
+    for data, expected in (
+        (f"approve:{comment_id}", "expired"),
+        (f"reject:{comment_id}", "expired"),
+        ("like:vid123", "unavailable"),
+    ):
+        resp = await click(client, hook, data, 100)
+        assert resp.status_code == 200
+        assert expected in resp.json()["text"].lower()
+
+    # Legacy callback buttons on a message-only workspace webhook also do zero writes.
+    async with async_session_factory.begin() as db:
+        await db.execute(update(TelegramBinding).values(review_callbacks_enabled=False))
+    for data, expected in (
+        (f"approve:{comment_id}", "web review queue"),
+        (f"reject:{comment_id}", "web review queue"),
+        ("like:vid123", "unavailable"),
+    ):
+        resp = await click(client, hook, data, 101)
+        assert resp.status_code == 200
+        assert expected in resp.json()["text"].lower()
+
+    # Legacy /comment and /like commands guide the owner to the web queue and are replay-safe.
+    comment_cmd = await deliver(
+        client, hook, "/comment@MyBot vid123 custom text", chat_id=900, update_id=102
+    )
+    assert comment_cmd.status_code == 200
+    assert comment_cmd.json()["method"] == "sendMessage"
+    assert comment_cmd.json()["text"].endswith("/queue")
+    replay = await deliver(
+        client, hook, "/comment vid123 custom text", chat_id=900, update_id=102
+    )
+    assert replay.status_code == 204
+
+    like_cmd = await deliver(client, hook, "/like vid123", chat_id=900, update_id=103)
+    assert like_cmd.status_code == 200
+    assert "unavailable" in like_cmd.json()["text"].lower()
+
+    # Wrong chat or sender is ignored.
+    wrong_chat = await deliver(
+        client, hook, "/comment vid123 text", chat_id=901, update_id=104
+    )
+    assert wrong_chat.status_code == 204
+
+    async with async_session_factory() as db:
+        comment = await db.get(Comment, comment_id)
+        assert comment.state == "pending_review"
+        assert comment.approved_at is None
+        assert comment.due_at is None

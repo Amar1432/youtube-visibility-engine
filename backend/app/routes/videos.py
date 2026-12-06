@@ -1,21 +1,18 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import WorkspaceRead, WorkspaceWrite
+from app.auth import WorkspaceRead
 from app.db import get_db
-from app.models import OAuthAccount, Video, Workspace, WorkspaceVideo
-from app.schemas import StatusResponse, VideoResponse
-from app.services.oauth import OAuthError, get_valid_access_token
+from app.models import Video, Workspace, WorkspaceVideo
+from app.schemas import VideoResponse
 from app.services.workspace_videos import (
     WORKSPACE_CLAIM_TIMEOUT,
     generation_resumes_at,
     select_video_rows,
 )
-from app.services.youtube import YouTubeAPIError, rate_video
 
 router = APIRouter(prefix="/videos", tags=["videos"])
 
@@ -79,32 +76,3 @@ async def list_videos(
             )
         )
     return responses
-
-
-@router.post("/{video_id}/like", response_model=StatusResponse)
-async def like_video(
-    video_id: int,
-    workspace_id: WorkspaceWrite,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> StatusResponse:
-    """Like a YouTube video using the connected publishing OAuth account."""
-    owned = (await db.execute(select_video_rows(workspace_id).where(Video.id == video_id))).first()
-    if owned is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
-    if workspace_id is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Likes are unavailable")
-    video = owned[0]
-    account = await db.scalar(select(OAuthAccount).where(OAuthAccount.workspace_id.is_(None)))
-    if account is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Connect a YouTube publishing account in Settings first",
-        )
-
-    try:
-        access_token = await get_valid_access_token(db, account)
-        await rate_video(access_token, video.youtube_video_id, rating="like")
-    except (OAuthError, YouTubeAPIError) as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
-    return StatusResponse(status="liked")

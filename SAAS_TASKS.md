@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5.2 is complete with mocked Telegram. Next is S5.3, retiring legacy Telegram write actions. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. Next is S6.1, account closure, deletion, retention and pre-release configuration. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -105,11 +105,13 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 - [x] S5.1 Replace deployment-wide bot token and chat allow-list with encrypted per-workspace credentials, verified private-chat pairing, test alert, notification preferences, rotation and disconnect in Settings.
 - [x] S5.2 Route draft and reply alerts through the owner's verified binding. Authenticate inbound webhooks per bot, deduplicate update IDs, validate sender plus chat, and resolve every action inside that workspace. Bound delivery retries and recheck the binding before each send.
-- [ ] S5.3 Replace current approve-and-schedule buttons and custom-comment scheduling with review and a link to web confirmation. Disable legacy like and automatic write paths for the SaaS release, including previously issued buttons.
+- [x] S5.3 Replace current approve-and-schedule buttons and custom-comment scheduling with review and a link to web confirmation. Disable legacy like and automatic write paths for the SaaS release, including previously issued buttons.
 
 **S5.1 verification.** Workspaces can connect a dedicated bot, confirm a private chat using an expiring one-use code, save preferences, send a test alert, rotate the token and disconnect. Tests cover two independent bots, duplicate ownership, replay, expiry, wrong destinations, stale webhooks and delivery failures. The browser walked through setup and the test alert against the real API with mocked Telegram. All 77 backend tests, Ruff, frontend lint and the static export passed. Live Telegram verification remains a release check. [Telegram Bot API webhooks](https://core.telegram.org/bots/api#setwebhook)
 
 **S5.2 verification.** Draft and reply alerts queue in PostgreSQL and recheck the confirmed chat and notification preferences at delivery. Delivery retries stop after three attempts or one hour. Tests covered two bots on a shared video, wrong senders, cross-workspace targets, concurrent replays, expiry, re-pairing, rotation and reply delivery. All 80 backend tests, Ruff, frontend lint and the static export passed. Existing message-only bots can deliver alerts with a web queue link and can enable review buttons by reconnecting and pairing again. Live Telegram verification remains in S6.3.
+
+**S5.3 verification.** Draft alerts offer review-only Approve/Reject buttons and a link to the web review queue, where publishing requires separate confirmation. Legacy `/comment`, `/like`, `approve:`, `reject:`, `like:` actions on both the legacy and workspace webhooks, the `/api/videos/*/like` endpoint, and automatic reply/like settings are retired and produce zero YouTube writes. All 82 backend tests, Ruff, frontend lint and the static export passed with mocked Telegram. Live Telegram verification remains in S6.3.
 
 **Exit check.** Two bots deliver only their owner's alerts. Wrong sender, wrong chat, expired code, stale buttons, cross-workspace targets and replay produce no unauthorized action. Disconnecting one bot stops its deliveries while the other still receives alerts.
 

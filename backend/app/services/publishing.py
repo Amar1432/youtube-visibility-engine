@@ -219,8 +219,8 @@ async def _lock_dispatch_comment(
 async def _validate_send(
     session: AsyncSession, comment: Comment, now: datetime
 ) -> OAuthAccount | None:
-    if not comment.posting_channel_id:
-        reset_to_approved(comment, "Posting identity is missing. Confirm Publish again.")
+    if not comment.posting_channel_id or not comment.posting_authorization_version:
+        reset_to_approved(comment, "Publish confirmation is missing. Confirm Publish again.")
         return None
     await lock_posting_identity(session, comment.posting_channel_id)
     account = await session.scalar(
@@ -234,10 +234,7 @@ async def _validate_send(
         account is None
         or not account.publishing_enabled
         or account.posting_channel_id != comment.posting_channel_id
-        or (
-            comment.workspace_id is not None
-            and account.authorization_version != comment.posting_authorization_version
-        )
+        or account.authorization_version != comment.posting_authorization_version
     ):
         reset_to_approved(comment, "Publishing disabled, disconnected, or posting identity changed")
     elif not await active_source(session, comment.video, comment.workspace_id):
@@ -245,7 +242,7 @@ async def _validate_send(
     elif (
         comment.approved_at is None
         or comment.confirmed_text != comment.text
-        or (comment.workspace_id is not None and comment.approved_text != comment.confirmed_text)
+        or comment.approved_text != comment.confirmed_text
     ):
         reset_to_approved(comment, "Approval or confirmed text changed")
         comment.state = "pending_review"
