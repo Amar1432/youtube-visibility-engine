@@ -458,6 +458,7 @@ class TelegramBinding(Base):
     encrypted_token: Mapped[str] = mapped_column(Text)
     webhook_id: Mapped[UUID] = mapped_column(unique=True)
     webhook_secret_digest: Mapped[str] = mapped_column(String(64))
+    review_callbacks_enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
     pairing_id: Mapped[UUID | None] = mapped_column()
     pairing_code_digest: Mapped[str | None] = mapped_column(String(64))
     pairing_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -468,6 +469,41 @@ class TelegramBinding(Base):
     reply_alerts: Mapped[bool] = mapped_column(Boolean, server_default="true")
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class TelegramAlert(Base):
+    """Pending delivery for the exact chat accepted when the event occurred."""
+
+    __tablename__ = "telegram_alerts"
+    __table_args__ = (Index("ix_telegram_alerts_due_at", "due_at"),)
+
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    target_id: Mapped[int] = mapped_column(primary_key=True)
+    webhook_id: Mapped[UUID] = mapped_column()
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    chat_confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class TelegramUpdate(Base):
+    """Authenticated update IDs already handled by a workspace webhook."""
+
+    __tablename__ = "telegram_updates"
+    __table_args__ = (Index("ix_telegram_updates_received_at", "received_at"),)
+
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("telegram_bindings.workspace_id", ondelete="CASCADE"), primary_key=True
+    )
+    webhook_id: Mapped[UUID] = mapped_column(primary_key=True)
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class AppSettings(Base):

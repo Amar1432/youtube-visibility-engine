@@ -10,6 +10,7 @@ from app.db import async_session_factory
 from app.models import AppSettings, Comment, CommentReply, Video, Workspace
 from app.services.app_settings import get_or_create_app_settings
 from app.services.telegram import send_reply_alert
+from app.services.workspace_telegram import enqueue_alert
 from app.services.youtube import YouTubeAPIError, fetch_comment_replies
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,10 @@ async def sync_comment_replies(
                 and comment.posting_channel_id
                 and reply_row.author_channel_id == comment.posting_channel_id
             )
-            if is_self_reply or workspace_id is not None:
+            if is_self_reply:
+                continue
+            if workspace_id is not None:
+                await enqueue_alert(session, workspace_id, "reply", reply_row.id)
                 continue
             sent = await send_reply_alert(
                 channel_name=comment.video.channel.display_name,

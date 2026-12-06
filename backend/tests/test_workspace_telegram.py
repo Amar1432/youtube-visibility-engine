@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -9,18 +10,25 @@ from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.db import async_session_factory
+from app.jobs import process_pending_videos
 from app.main import app
-from app.models import TelegramBinding
+from app.models import Comment, CommentReply, TelegramAlert, TelegramBinding, TelegramUpdate
 from app.security import token_digest
 from app.services.oauth import decrypt_token
+from app.services.replies import sync_comment_replies
 from app.services.telegram import TelegramError, telegram_api
+from app.services.workspace_telegram import _review_data, deliver_telegram_alerts, enqueue_alert
+from app.services.youtube import CommentReplyInfo
 from tests.test_shared_websub import setup_workspaces
 from tests.test_workspace_api import sign_in
+from tests.test_workspace_processing import DRAFT_TEXT, deliver_upload, draft_output, metadata
+from tests.test_workspace_publishing import seed_queue
 
 PATH = "/api/settings/telegram"
 FIRST_TOKEN = "501:synthetic-test-token-for-first-bot"
 SECOND_TOKEN = "502:synthetic-test-token-for-second-bot"
 ROTATED_TOKEN = "501:synthetic-rotated-token-for-first-bot"
+PAIR_UPDATES = count(1000)
 
 
 class FakeTelegram:
@@ -29,6 +37,7 @@ class FakeTelegram:
         self.fail = set()
         self.request = AsyncMock(side_effect=self.respond)
         monkeypatch.setattr("app.routes.workspace_telegram.telegram_api", self.request)
+        monkeypatch.setattr("app.services.workspace_telegram.telegram_api", self.request)
         monkeypatch.setattr(get_settings(), "public_base_url", "https://app.example.test")
         monkeypatch.setattr(get_settings(), "cookie_secure", False)
 
@@ -55,6 +64,13 @@ class FakeTelegram:
             "X-Telegram-Bot-Api-Secret-Token": webhook["secret_token"]
         }
 
+    def deliveries(self):
+        return [
+            (call.args[0], call.args[2])
+            for call in self.request.await_args_list
+            if call.args[1] == "sendMessage"
+        ]
+
 
 async def connect(api, headers, token):
     return await api.put(PATH, headers=headers, json={"token": token})
@@ -73,7 +89,7 @@ async def deliver(api, webhook, command, *, chat_id=900, chat_type="private", se
         url,
         headers=headers,
         json={
-            "update_id": 15,
+            "update_id": next(PAIR_UPDATES),
             "message": {
                 "chat": {"id": chat_id, "type": chat_type},
                 "from": {
@@ -247,3 +263,218 @@ async def test_bot_token_is_excluded_from_httpx_logs_and_validation_errors(clien
     headers = await sign_in(client, username="legacy")
     malformed = await client.put(PATH, headers=headers, json={"token": {"unexpected": FIRST_TOKEN}})
     assert malformed.status_code == 422 and FIRST_TOKEN not in malformed.text
+
+
+async def connect_chat(api, headers, telegram, token, chat_id):
+    assert (await connect(api, headers, token)).status_code == 200
+    bot_id = int(token.partition(":")[0])
+    assert telegram.webhooks[bot_id]["allowed_updates"] == ["message", "callback_query"]
+    webhook = telegram.webhook(bot_id)
+    command = await pairing(api, headers)
+    assert (await deliver(api, webhook, command, chat_id=chat_id)).status_code == 204
+    await approve_chat(api, headers, chat_id)
+    return webhook
+
+
+async def click(api, webhook, data, update_id, *, chat_id=900, sender_id=900, age=0):
+    url, headers = webhook
+    return await api.post(
+        url,
+        headers=headers,
+        json={
+            "update_id": update_id,
+            "callback_query": {
+                "id": str(update_id),
+                "data": data,
+                "from": {"id": sender_id, "is_bot": False},
+                "message": {
+                    "date": int(datetime.now(UTC).timestamp()) - age,
+                    "chat": {"id": chat_id, "type": "private"},
+                },
+            },
+        },
+    )
+
+
+async def test_shared_upload_alerts_and_review_are_isolated_and_replay_safe(client, monkeypatch):
+    telegram = FakeTelegram(monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        _, first_headers, second_headers, uploaded, _, _ = await deliver_upload(
+            client, other, monkeypatch
+        )
+        first_hook = await connect_chat(client, first_headers, telegram, FIRST_TOKEN, 900)
+        second_hook = await connect_chat(other, second_headers, telegram, SECOND_TOKEN, 900)
+        monkeypatch.setattr(
+            "app.jobs.fetch_video_metadata", AsyncMock(return_value=metadata(uploaded))
+        )
+        generate = AsyncMock(return_value=draft_output("Balcony herbs"))
+        monkeypatch.setattr("app.services.draft_generation.generate_initial_drafts", generate)
+        assert await process_pending_videos() == 3
+        assert telegram.deliveries() == []
+        await deliver_telegram_alerts()
+        await deliver_telegram_alerts()
+        [(first_token, first_alert), (second_token, second_alert)] = telegram.deliveries()
+        assert (first_token, second_token) == (FIRST_TOKEN, SECOND_TOKEN)
+        for payload in (first_alert, second_alert):
+            assert payload["chat_id"] == 900 and DRAFT_TEXT in payload["text"]
+            assert payload["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith("/queue")
+
+        first_buttons = first_alert["reply_markup"]["inline_keyboard"][0]
+        second_buttons = second_alert["reply_markup"]["inline_keyboard"][0]
+        approve = first_buttons[0]["callback_data"]
+        reject = first_buttons[1]["callback_data"]
+        assert (await click(client, first_hook, approve, 42, sender_id=901)).status_code == 204
+        assert (await click(client, first_hook, approve, 42, chat_id=901)).status_code == 204
+        wrong_bot = await click(other, second_hook, approve, 42)
+        assert "expired" in wrong_bot.json()["text"]
+        assert (
+            (await click(client, first_hook, approve, 42, age=3 * 86400))
+            .json()["text"]
+            .startswith("This review")
+        )
+        async with async_session_factory() as db:
+            first_binding = await db.scalar(
+                select(TelegramBinding).where(TelegramBinding.bot_id == 501)
+            )
+        other_id = int(second_buttons[0]["callback_data"].split(":")[1])
+        forged = _review_data(first_binding, "r", other_id)
+        assert "no longer" in (await click(client, first_hook, forged, 43)).json()["text"]
+
+        first_click, repeated_click = await asyncio.gather(
+            click(client, first_hook, approve, 42), click(client, first_hook, approve, 42)
+        )
+        assert {r.json()["text"] for r in (first_click, repeated_click)} == {
+            "Draft approved. Open the web queue to confirm publishing.",
+            "This review was already handled.",
+        }
+        async with async_session_factory() as db:
+            first, second = (await db.scalars(select(Comment).order_by(Comment.id))).all()
+            assert first.state == "approved" and first.approved_text == DRAFT_TEXT
+            assert first.due_at is None and second.state == "pending_review"
+            assert await db.get(TelegramUpdate, (first.workspace_id, first_binding.webhook_id, 42))
+
+        # Lower, previously unseen update IDs remain valid. Replays cannot change the result.
+        assert "rejected" in (await click(client, first_hook, reject, 41)).json()["text"]
+        assert "already handled" in (await click(client, first_hook, approve, 42)).json()["text"]
+        new_pair = await pairing(client, first_headers)
+        await deliver(client, first_hook, new_pair)
+        await approve_chat(client, first_headers, 900)
+        assert "expired" in (await click(client, first_hook, approve, 44)).json()["text"]
+
+
+async def test_reply_alerts_respect_preferences_and_stop_retrying(client, monkeypatch):
+    telegram = FakeTelegram(monkeypatch)
+    [[first_id], [second_id]] = await seed_queue()
+    first_headers = await sign_in(client, username="legacy")
+    await connect_chat(client, first_headers, telegram, FIRST_TOKEN, 900)
+    now = datetime.now(UTC)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
+        second_headers = await sign_in(other, email="new@example.test")
+        await connect_chat(other, second_headers, telegram, SECOND_TOKEN, 902)
+        await other.patch(
+            PATH, headers=second_headers, json={"draft_alerts": True, "reply_alerts": False}
+        )
+        async with async_session_factory.begin() as db:
+            for local_id, parent, own_channel in (
+                (first_id, "first-parent", "UC_POSTER_0"),
+                (second_id, "second-parent", "UC_POSTER_1"),
+            ):
+                comment = await db.get(Comment, local_id)
+                comment.state = "posted"
+                comment.youtube_comment_id = parent
+                comment.posting_channel_id = own_channel
+                comment.posted_at = now
+            first = await db.get(Comment, first_id)
+            second = await db.get(Comment, second_id)
+        fetched = AsyncMock(
+            return_value={
+                "first-parent": [
+                    CommentReplyInfo(
+                        "viewer-one", "Viewer one", "UC_VIEWER", "First owner only", now
+                    ),
+                    CommentReplyInfo("self-one", "Owner", "UC_POSTER_0", "Self reply", now),
+                ],
+                "second-parent": [
+                    CommentReplyInfo(
+                        "viewer-two", "Viewer two", "UC_VIEWER", "Second owner only", now
+                    )
+                ],
+            }
+        )
+        monkeypatch.setattr("app.services.replies.fetch_comment_replies", fetched)
+        assert (await sync_comment_replies(workspace_id=first.workspace_id))["new_replies"] == 2
+        assert (await sync_comment_replies(workspace_id=second.workspace_id))["new_replies"] == 1
+        assert (await sync_comment_replies(workspace_id=first.workspace_id))["new_replies"] == 0
+
+        telegram.fail.add("sendMessage")
+        for attempt in range(1, 4):
+            await deliver_telegram_alerts()
+            await deliver_telegram_alerts()
+            assert len(telegram.deliveries()) == attempt
+            async with async_session_factory.begin() as db:
+                alert = await db.scalar(select(TelegramAlert))
+                if attempt < 3:
+                    assert alert.attempts == attempt and alert.due_at > now
+                    alert.due_at = now
+                else:
+                    assert alert is None
+        assert all(token == FIRST_TOKEN for token, _ in telegram.deliveries())
+        assert all(
+            "First owner only" in payload["text"] and payload["chat_id"] == 900
+            for _, payload in telegram.deliveries()
+        )
+        assert (await client.get(PATH)).json()["last_error"]
+        async with async_session_factory() as db:
+            replies = (await db.scalars(select(CommentReply))).all()
+            assert len(replies) == 3 and all(reply.notified_at is None for reply in replies)
+
+        fetched.return_value["first-parent"].append(
+            CommentReplyInfo("new-reply", "New viewer", "UC_VIEWER", "A new reply", now)
+        )
+        telegram.fail.remove("sendMessage")
+        assert (await sync_comment_replies(workspace_id=first.workspace_id))["new_replies"] == 1
+        await deliver_telegram_alerts()
+        token, payload = telegram.deliveries()[-1]
+        assert token == FIRST_TOKEN and "A new reply" in payload["text"]
+        assert (await client.get(PATH)).json()["last_error"] is None
+        async with async_session_factory() as db:
+            reply = await db.scalar(
+                select(CommentReply).where(CommentReply.youtube_reply_id == "new-reply")
+            )
+            assert reply.notified_at is not None
+
+
+async def test_pending_alerts_recheck_pairing_preferences_and_old_webhooks(client, monkeypatch):
+    telegram = FakeTelegram(monkeypatch)
+    [[comment_id], _] = await seed_queue()
+    headers = await sign_in(client, username="legacy")
+    hook = await connect_chat(client, headers, telegram, FIRST_TOKEN, 900)
+
+    async def queue_drafts():
+        async with async_session_factory.begin() as db:
+            comment = await db.get(Comment, comment_id)
+            await enqueue_alert(db, comment.workspace_id, "drafts", comment.video_id)
+
+    await queue_drafts()
+    # A previously registered message-only webhook still delivers the queue link.
+    async with async_session_factory.begin() as db:
+        await db.execute(update(TelegramBinding).values(review_callbacks_enabled=False))
+    await deliver_telegram_alerts()
+    assert telegram.deliveries()[0][1]["reply_markup"]["inline_keyboard"] == [
+        [{"text": "Open review queue", "url": "https://app.example.test/queue"}]
+    ]
+    await queue_drafts()
+    await client.patch(PATH, headers=headers, json={"draft_alerts": False, "reply_alerts": True})
+    await deliver_telegram_alerts()
+    await client.patch(PATH, headers=headers, json={"draft_alerts": True, "reply_alerts": True})
+    await queue_drafts()
+    new_pair = await pairing(client, headers)
+    await deliver(client, hook, new_pair)
+    await approve_chat(client, headers, 900)
+    await deliver_telegram_alerts()
+    await queue_drafts()
+    assert (await connect(client, headers, ROTATED_TOKEN)).status_code == 200
+    await deliver_telegram_alerts()
+    assert len(telegram.deliveries()) == 1
+    async with async_session_factory() as db:
+        assert await db.scalar(select(TelegramAlert)) is None

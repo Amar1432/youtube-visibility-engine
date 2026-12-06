@@ -28,6 +28,7 @@ from app.services.subscriptions import (
     send_hub_request,
     stage_hub_request,
 )
+from app.services.workspace_telegram import deliver_telegram_alerts, prune_telegram_updates
 from app.services.workspace_videos import (
     claim_workspace_video,
     eligible_follow,
@@ -423,6 +424,7 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
             )
             cleared_retries += retry_res.rowcount or 0
         await session.execute(delete(AccountLink).where(AccountLink.expires_at <= now))
+        await prune_telegram_updates(session, now)
         await session.execute(
             delete(YouTubeOAuthAttempt).where(YouTubeOAuthAttempt.expires_at <= now)
         )
@@ -489,6 +491,16 @@ def start_scheduler() -> None:
         seconds=60,
         next_run_time=now + timedelta(seconds=15),
         id="poll_workspace_replies",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        deliver_telegram_alerts,
+        trigger="interval",
+        seconds=15,
+        next_run_time=now + timedelta(seconds=15),
+        id="deliver_telegram_alerts",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

@@ -362,7 +362,7 @@ async def edit_comment(
 
 
 async def perform_approve_comment(
-    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None
+    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None, commit: bool = True
 ) -> Comment:
     """Approve one comment version for its video, clearing any other unposted approval."""
     comment, _ = await _lock_comment_video(db, comment_id, workspace_id)
@@ -404,13 +404,14 @@ async def perform_approve_comment(
     comment.state = "approved"
     comment.approved_at = datetime.now(UTC)
     comment.approved_text = comment.text
-    await db.commit()
-    await db.refresh(comment)
+    if commit:
+        await db.commit()
+        await db.refresh(comment)
     return comment
 
 
 async def perform_reject_comment(
-    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None
+    db: AsyncSession, comment_id: int, *, workspace_id: int | None = None, commit: bool = True
 ) -> Comment:
     """Reject a draft alternative; skip the video if no active alternatives remain."""
     comment, work = await _lock_comment_video(db, comment_id, workspace_id)
@@ -436,8 +437,9 @@ async def perform_reject_comment(
         work.processing_state = "skipped"
         work.status_reason = "All draft alternatives rejected"
 
-    await db.commit()
-    await db.refresh(comment)
+    if commit:
+        await db.commit()
+        await db.refresh(comment)
     return comment
 
 

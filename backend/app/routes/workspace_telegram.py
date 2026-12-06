@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,9 +16,11 @@ from app.auth import WorkspaceRead, WorkspaceWrite
 from app.config import get_settings
 from app.db import get_db
 from app.models import TelegramBinding
+from app.routes.comments import perform_approve_comment, perform_reject_comment
 from app.security import token_digest
 from app.services.oauth import OAuthError, decrypt_token, encrypt_token
 from app.services.telegram import TelegramError, telegram_api
+from app.services.workspace_telegram import REVIEW_LIFETIME, parse_review_data, record_update
 from app.services.workspace_videos import lock_workspace
 
 settings_router = APIRouter(prefix="/settings/telegram", tags=["telegram"])
@@ -218,6 +221,7 @@ async def connect_bot(
         binding.encrypted_token = encrypted_token
         binding.webhook_id = webhook_id
         binding.webhook_secret_digest = token_digest(secret)
+        binding.review_callbacks_enabled = True
         binding.last_error = None
         _clear_pairing(binding)
         await db.flush()
@@ -227,7 +231,7 @@ async def connect_bot(
             {
                 "url": _webhook_url(webhook_id),
                 "secret_token": secret,
-                "allowed_updates": ["message"],
+                "allowed_updates": ["message", "callback_query"],
                 "max_connections": 1,
                 "drop_pending_updates": True,
             },
@@ -345,20 +349,28 @@ async def send_test_alert(workspace_id: WorkspaceWrite, db: Db) -> TelegramState
     return _state(binding)
 
 
-def _private_pair_message(update: object) -> tuple[int, str, str] | None:
-    if not isinstance(update, dict) or not isinstance(message := update.get("message"), dict):
-        return None
-    chat, sender, text = message.get("chat"), message.get("from"), message.get("text")
-    if not isinstance(chat, dict) or not isinstance(sender, dict) or not isinstance(text, str):
+def _private_sender(chat: object, sender: object) -> int | None:
+    if not isinstance(chat, dict) or not isinstance(sender, dict):
         return None
     chat_id = chat.get("id")
     if (
         chat.get("type") != "private"
         or type(chat_id) is not int
         or not 0 < chat_id < 2**52
+        or type(sender.get("id")) is not int
         or chat_id != sender.get("id")
         or sender.get("is_bot") is not False
     ):
+        return None
+    return chat_id
+
+
+def _private_pair_message(message: object) -> tuple[int, str, str] | None:
+    if not isinstance(message, dict) or not isinstance(text := message.get("text"), str):
+        return None
+    sender = message.get("from")
+    chat_id = _private_sender(message.get("chat"), sender)
+    if chat_id is None:
         return None
     match = _PAIR_COMMAND.fullmatch(text.strip())
     if match is None:
@@ -374,8 +386,62 @@ def _private_pair_message(update: object) -> tuple[int, str, str] | None:
     return chat_id, name[:160] or "Private chat", token_digest(match[1])
 
 
+async def _review_from_telegram(
+    db: AsyncSession, binding: TelegramBinding, update_id: int, callback: dict
+) -> Response:
+    message = callback.get("message")
+    callback_id, data = callback.get("id"), callback.get("data")
+    if (
+        not binding.review_callbacks_enabled
+        or binding.chat_confirmed_at is None
+        or not isinstance(message, dict)
+        or not isinstance(callback_id, str)
+        or not 0 < len(callback_id) <= 128
+        or not isinstance(data, str)
+    ):
+        return Response(status_code=204)
+    chat_id = _private_sender(message.get("chat"), callback.get("from"))
+    if chat_id is None or chat_id != binding.chat_id:
+        return Response(status_code=204)
+    now = datetime.now(UTC)
+    message_date = message.get("date")
+    review = parse_review_data(binding, data)
+    if (
+        review is None
+        or type(message_date) is not int
+        or not (now - REVIEW_LIFETIME).timestamp() <= message_date <= now.timestamp() + 60
+    ):
+        text = "This review button has expired. Open the review queue."
+    elif not await record_update(db, binding, update_id):
+        text = "This review was already handled."
+    else:
+        action, comment_id = review
+        try:
+            async with db.begin_nested():
+                if action == "a":
+                    await perform_approve_comment(
+                        db, comment_id, workspace_id=binding.workspace_id, commit=False
+                    )
+                    text = "Draft approved. Open the web queue to confirm publishing."
+                else:
+                    await perform_reject_comment(
+                        db, comment_id, workspace_id=binding.workspace_id, commit=False
+                    )
+                    text = "Draft rejected."
+        except HTTPException:
+            text = "This draft can no longer be reviewed here. Open the web queue."
+        await db.commit()
+
+    # Telegram can perform a Bot API method from the webhook response.
+    return JSONResponse({
+        "method": "answerCallbackQuery",
+        "callback_query_id": callback_id,
+        "text": text,
+    })
+
+
 @webhook_router.post(_WEBHOOK_PATH + "{webhook_id}", status_code=204)
-async def pair_from_telegram(webhook_id: UUID, request: Request, db: Db) -> Response:
+async def receive_telegram_update(webhook_id: UUID, request: Request, db: Db) -> Response:
     digest = token_digest(request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""))
     query = select(TelegramBinding).where(
         TelegramBinding.webhook_id == webhook_id,
@@ -390,18 +456,32 @@ async def pair_from_telegram(webhook_id: UUID, request: Request, db: Db) -> Resp
             raise HTTPException(status_code=413, detail="Telegram update too large")
         body.extend(chunk)
     try:
-        candidate = _private_pair_message(json.loads(body))
+        update = json.loads(body)
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="Invalid Telegram update") from None
+    if (
+        not isinstance(update, dict)
+        or type(update_id := update.get("update_id")) is not int
+        or not 0 <= update_id < 2**63
+    ):
+        return Response(status_code=204)
+    callback = update.get("callback_query")
+    candidate = _private_pair_message(update.get("message"))
+    if candidate is None and not isinstance(callback, dict):
+        return Response(status_code=204)
+    binding = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
+    if binding is None:
+        raise HTTPException(status_code=403, detail="Telegram webhook rejected")
+    if isinstance(callback, dict):
+        return await _review_from_telegram(db, binding, update_id, callback)
     if candidate is not None:
         chat_id, label, code_digest = candidate
-        binding = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
         if (
-            binding is not None
-            and binding.pairing_code_digest is not None
+            binding.pairing_code_digest is not None
             and binding.pairing_expires_at is not None
             and binding.pairing_expires_at > datetime.now(UTC)
             and secrets.compare_digest(binding.pairing_code_digest, code_digest)
+            and await record_update(db, binding, update_id)
         ):
             binding.chat_id = chat_id
             binding.chat_label = label

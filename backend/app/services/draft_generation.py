@@ -25,6 +25,7 @@ from app.services.oauth import OAuthError, get_valid_access_token
 from app.services.publishing import count_daily_capacity_used
 from app.services.subscriptions import lock_channel
 from app.services.telegram import TelegramDraftItem, send_drafts_alert
+from app.services.workspace_telegram import enqueue_alert
 from app.services.workspace_videos import eligible_follow
 from app.services.youtube import YouTubeAPIError, rate_video
 
@@ -323,6 +324,8 @@ async def generate_drafts_for_video(
         work.processing_state = "no_drafts"
         work.status_reason = "No generated drafts passed validation checks"
 
+    if workspace_id is not None and saved_comments:
+        await enqueue_alert(session, workspace_id, "drafts", video.id)
     await session.commit()
 
     if workspace_id is None and saved_comments:
