@@ -188,7 +188,9 @@ curl -fsS https://your-domain.example/api/health
 
 ## 7. Deploying Updates
 
-Update the checkout and both image references in `.env` to the new release as in section 6. Pull the images while the current release serves traffic. For a source deployment, replace the pull with the two sequential application builds from section 6. Stop the backend before migrating to pause the old scheduler and webhook handlers. If migration fails, keep the backend stopped and follow section 9.
+Pushes to `main` automatically run the `deploy` job in [ci.yml](.github/workflows/ci.yml) once CI checks and GHCR builds succeed, using repository secrets (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`) and variables (`DEPLOY_KNOWN_HOSTS`, `DEPLOY_PATH`).
+
+For manual updates, update the checkout and both image references in `.env` to the new release as in section 6. Pull the images while the current release serves traffic. For a source deployment, replace the pull with the two sequential application builds from section 6. Stop the backend before migrating to pause the old scheduler and webhook handlers. If migration fails, keep the backend stopped and follow section 9.
 
 ```bash
 set -e
