@@ -19,6 +19,7 @@ from app.models import (
     WorkspaceVideo,
     YouTubeOAuthAttempt,
 )
+from app.services.account_closure import purge_closed_accounts
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
 from app.services.replies import poll_workspace_replies, sync_comment_replies
@@ -427,6 +428,9 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
         await prune_telegram_updates(session, now)
         await session.execute(
             delete(YouTubeOAuthAttempt).where(YouTubeOAuthAttempt.expires_at <= now)
+        )
+        await purge_closed_accounts(
+            session, now, settings.closed_account_retention_days
         )
 
         await session.commit()

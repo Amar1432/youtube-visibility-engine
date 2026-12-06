@@ -6,18 +6,20 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_admin_write
+from app.auth import get_authenticated_user, require_admin_write, require_csrf
 from app.config import Settings, get_settings
 from app.db import async_session_factory, get_db
 from app.models import AccountLink, User, Workspace
 from app.schemas import AccountTokenRequest, EmailRequest, PasswordConfirmation, StatusResponse
-from app.security import LoginRateLimiter, hash_account_password
+from app.security import LoginRateLimiter, hash_account_password, verify_password
+from app.services.account_closure import close_account
 from app.services.account_email import send_account_link
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -227,3 +229,62 @@ async def verify_enrollment(
         await db.rollback()
         raise HTTPException(400, "Invalid or expired link") from exc
     return StatusResponse(status="verified")
+
+
+class NoticesResponse(BaseModel):
+    support_contact: str
+    retry_detail_retention_days: int
+    youtube_data_retention_days: int
+    closed_account_retention_days: int
+    public_signup_enabled: bool
+
+
+class CloseAccountRequest(BaseModel):
+    password: str
+    confirm: bool
+
+
+@router.get("/notices", response_model=NoticesResponse)
+async def get_public_notices() -> NoticesResponse:
+    """Return support contact and published data retention schedule."""
+    settings = get_settings()
+    return NoticesResponse(
+        support_contact=settings.support_contact.strip(),
+        retry_detail_retention_days=settings.retry_detail_retention_days,
+        youtube_data_retention_days=settings.youtube_data_retention_days,
+        closed_account_retention_days=settings.closed_account_retention_days,
+        public_signup_enabled=settings.registration_enabled,
+    )
+
+
+@router.post("/close", response_model=StatusResponse)
+async def close_authenticated_account(
+    payload: CloseAccountRequest,
+    response: Response,
+    user: Annotated[User, Depends(get_authenticated_user)],
+    _: Annotated[None, Depends(require_csrf)],
+    db: Session,
+) -> StatusResponse:
+    """Confirm password, disable sessions/jobs, revoke integrations, and close the account."""
+    if not payload.confirm:
+        raise HTTPException(422, "Account closure confirmation is required")
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(403, "Invalid password")
+
+    await close_account(db, user.id)
+    settings = get_settings()
+    response.delete_cookie(
+        key=settings.access_cookie_name,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.is_cookie_secure,
+    )
+    response.delete_cookie(
+        key=settings.csrf_cookie_name,
+        path="/",
+        httponly=False,
+        samesite="lax",
+        secure=settings.is_cookie_secure,
+    )
+    return StatusResponse(status="closed")

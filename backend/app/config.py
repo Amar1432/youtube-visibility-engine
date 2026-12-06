@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     cleanup_interval_seconds: int = 86400
     retry_detail_retention_days: int = 7
     youtube_data_retention_days: int = 30
+    closed_account_retention_days: int = Field(default=30, ge=1)
+    support_contact: str = ""
     enable_scheduler: bool = True
 
     telegram_bot_token: str = ""

@@ -31,6 +31,11 @@ export function AccountFrame({
         </h1>
         {description && <p className="mt-2 text-sm leading-relaxed text-muted">{description}</p>}
         <div className="mt-6">{children}</div>
+        <p className="mt-6 border-t border-border pt-4 text-xs text-muted">
+          <Link href="/privacy" className="underline underline-offset-4">
+            Privacy, retention &amp; support
+          </Link>
+        </p>
       </section>
     </main>
   );

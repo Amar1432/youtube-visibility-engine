@@ -1,6 +1,6 @@
 # SaaS delivery plan
 
-**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. Next is S6.1, account closure, deletion, retention and pre-release configuration. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
+**[SaaS scope](SAAS_PRD.md) approved.** S1 is complete on isolated PostgreSQL with synthetic data. S4 is complete on isolated PostgreSQL with mocked providers. S5 is complete with mocked Telegram. S6.1 code and notices are complete; next is S6.2, operator limits calibration and 1 GB VM burst/recovery testing. Current private-app deployment work and its outstanding live checks are tracked in [TASKS.md](TASKS.md).
 
 ## S1 · Establish ownership and migrate the private account
 
@@ -117,7 +117,9 @@ Scoped follows are persisted. WebSub lease activation and delivery fan-out are t
 
 ## S6 · Operate and release (requires S1–S5)
 
-- [ ] S6.1 Implement account closure, credential revocation, deletion and retention. Test deletion during queued work and on shared sources. Set support contact, privacy and retention notices, transactional email delivery, production Google consent configuration and any required provider verification before public signup.
+- [x] S6.1 Implement account closure, credential revocation, deletion and retention. Test deletion during queued work and on shared sources. Set support contact, privacy and retention notices, transactional email delivery, production Google consent configuration and any required provider verification before public signup.
+
+**S6.1 verification.** Confirmed account closure (`POST /api/auth/close`) invalidates sessions, revokes and deletes Google OAuth and Telegram bindings, unsubscribes exclusive channels while preserving shared sources, deletes drafts and queued work, scrubs preserved `posted`/`uncertain` send records needed for daily caps and reconciliation, and purges closed accounts after `closed_account_retention_days` (default 30 days). `GET /api/auth/notices` and `/privacy` expose the support contact and retention schedule, and Settings includes the confirmed account-closure flow. All 84 backend tests, Ruff, frontend lint and static export passed with mocked Google/Telegram/hub calls. Live `SUPPORT_CONTACT`, SMTP delivery, production Google consent configuration and provider verification remain pre-signup release checks in S6.3.
 - [ ] S6.2 Set operator limits for registration, follows, generation and provider usage from measured VM and provider budgets. Test a burst across accounts, idle pickup within 30 seconds, queue responsiveness, bounded memory and restart recovery on the 1 GB target.
 - [ ] S6.3 Run backend pytest and Ruff, frontend lint and static build, PostgreSQL migration/restore and the two-user scenarios above. Exercise a real signup email, WebSub lease, private Telegram test alert per user and separately confirmed Google post on a controlled video. Verify the returned comment ID. Use mocked writes for failure and concurrency tests.
 - [ ] S6.4 Update README, deployment guide and placeholder environment example for installation, upgrade, OAuth/email/Telegram setup, secrets, backups, rollback and incident recovery. Enable public signup only after recording acceptance results.

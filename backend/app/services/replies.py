@@ -34,6 +34,7 @@ async def poll_workspace_replies() -> None:
                 select(Workspace.id)
                 .outerjoin(AppSettings)
                 .where(
+                    Workspace.closed_at.is_(None),
                     func.coalesce(AppSettings.reply_polling_enabled, True),
                     (AppSettings.last_reply_poll_at.is_(None))
                     | (

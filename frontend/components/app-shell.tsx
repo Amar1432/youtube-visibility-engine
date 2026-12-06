@@ -51,7 +51,13 @@ export function applyColorScheme(scheme: "light" | "dark" | "system") {
   }
 }
 
-const PUBLIC_PAGES = new Set(["/register", "/verify-email", "/forgot-password", "/reset-password"]);
+const PUBLIC_PAGES = new Set([
+  "/register",
+  "/verify-email",
+  "/forgot-password",
+  "/reset-password",
+  "/privacy",
+]);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname().replace(/\/$/, "") || "/";
