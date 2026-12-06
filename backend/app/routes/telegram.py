@@ -17,7 +17,7 @@ from app.routes.comments import (
 )
 from app.schemas import StatusResponse
 from app.services.oauth import OAuthError, get_valid_access_token
-from app.services.telegram import answer_callback_query, send_telegram_reply
+from app.services.telegram import answer_callback_query, get_telegram_chat_ids, send_telegram_reply
 from app.services.youtube import YouTubeAPIError, rate_video
 
 router = APIRouter(tags=["telegram"])
@@ -102,11 +102,11 @@ async def _create_and_schedule_custom_comment(
 async def _handle_message(
     db: AsyncSession,
     message: dict,
-    allowed_chat: str,
+    allowed_chats: set[str],
 ) -> StatusResponse:
     chat_id = str((message.get("chat") or {}).get("id") or "")
     from_id = str((message.get("from") or {}).get("id") or "")
-    if chat_id != allowed_chat and from_id != allowed_chat:
+    if chat_id not in allowed_chats and from_id not in allowed_chats:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized chat")
 
     raw_text = str(message.get("text") or "").strip()
@@ -181,13 +181,13 @@ async def telegram_webhook(
     if not isinstance(payload, dict):
         return StatusResponse(status="ignored")
 
-    allowed_chat = settings.telegram_chat_id.strip()
-    if not allowed_chat:
+    allowed_chats = set(get_telegram_chat_ids(settings.telegram_chat_id))
+    if not allowed_chats:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized chat")
 
     message = payload.get("message")
     if isinstance(message, dict):
-        return await _handle_message(db, message, allowed_chat)
+        return await _handle_message(db, message, allowed_chats)
 
     callback = payload.get("callback_query")
     if not isinstance(callback, dict):
@@ -197,7 +197,7 @@ async def telegram_webhook(
     chat_id = str(((callback.get("message") or {}).get("chat") or {}).get("id") or "")
     from_id = str((callback.get("from") or {}).get("id") or "")
 
-    if chat_id != allowed_chat and from_id != allowed_chat:
+    if chat_id not in allowed_chats and from_id not in allowed_chats:
         if callback_id:
             await answer_callback_query(callback_id, "Unauthorized chat")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized chat")

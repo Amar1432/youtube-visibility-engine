@@ -178,3 +178,61 @@ async def test_replies_exposed_in_report_and_check_replies_endpoint(
     assert len(items[0]["replies"]) == 1
     assert items[0]["replies"][0]["author_display_name"] == "Creator"
     assert items[0]["replies"][0]["text"] == "We used p95 over 1k requests."
+
+
+@pytest.mark.asyncio
+async def test_multi_telegram_chat_ids_alert_and_webhook(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from app.config import get_settings
+    from app.services import telegram as telegram_service
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token-test")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "111111, 222222")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "webhook-secret-test")
+    get_settings.cache_clear()
+
+    sent_chat_ids: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content.decode())
+        sent_chat_ids.append(str(body["chat_id"]))
+        return httpx.Response(200, json={"ok": True})
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+            ok = await telegram_service.send_reply_alert(
+                channel_name="Chan",
+                video_title="Vid",
+                youtube_video_id="vid12345678",
+                original_comment="Nice!",
+                author_name="User",
+                reply_text="Thanks!",
+                youtube_reply_id="rep_1",
+                client=mock_client,
+            )
+        assert ok is True
+        assert sent_chat_ids == ["111111", "222222"]
+
+        # Second chat ID is authorized on webhook
+        res_ok = await client.post(
+            "/telegram/webhook",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "webhook-secret-test"},
+            json={"message": {"chat": {"id": 222222}, "from": {"id": 222222}, "text": "hello"}},
+        )
+        assert res_ok.status_code == 200
+
+        # Unlisted chat ID is rejected
+        res_denied = await client.post(
+            "/telegram/webhook",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "webhook-secret-test"},
+            json={"message": {"chat": {"id": 999999}, "from": {"id": 999999}, "text": "/like abc"}},
+        )
+        assert res_denied.status_code == 403
+    finally:
+        get_settings.cache_clear()

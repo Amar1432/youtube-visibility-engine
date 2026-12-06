@@ -16,6 +16,58 @@ class TelegramDraftItem:
     text: str
 
 
+def get_telegram_chat_ids(raw_chat_id: str | None = None) -> list[str]:
+    """Parse comma-separated TELEGRAM_CHAT_ID values into unique non-empty chat IDs."""
+    raw = raw_chat_id if raw_chat_id is not None else get_settings().telegram_chat_id
+    return list(dict.fromkeys(cid.strip() for cid in raw.split(",") if cid and cid.strip()))
+
+
+async def _send_message_to_chats(
+    chat_ids: list[str],
+    text: str,
+    *,
+    reply_markup: dict | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Send a Telegram message to all configured chat IDs; return True if any succeeded."""
+    token = get_settings().telegram_bot_token.strip()
+    if not token or not chat_ids:
+        return False
+
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    any_sent = False
+
+    async def _post(http_client: httpx.AsyncClient, cid: str) -> bool:
+        payload: dict = {
+            "chat_id": cid,
+            "text": text[:4000],
+            "disable_web_page_preview": True,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        try:
+            resp = await http_client.post(url, json=payload, timeout=10.0)
+            if resp.status_code >= 400:
+                logger.warning("Telegram sendMessage failed for %s: HTTP %s", cid, resp.status_code)
+                return False
+            return True
+        except httpx.HTTPError as exc:
+            logger.warning("Telegram sendMessage network error for %s: %s", cid, exc)
+            return False
+
+    if client is not None:
+        for cid in chat_ids:
+            if await _post(client, cid):
+                any_sent = True
+    else:
+        async with httpx.AsyncClient(timeout=10.0) as owned_client:
+            for cid in chat_ids:
+                if await _post(owned_client, cid):
+                    any_sent = True
+
+    return any_sent
+
+
 async def send_drafts_alert(
     channel_name: str,
     video_title: str,
@@ -24,12 +76,11 @@ async def send_drafts_alert(
     client: httpx.AsyncClient | None = None,
 ) -> bool:
     """Send a best-effort Telegram alert with ranked drafts and Approve/Reject buttons."""
-    settings = get_settings()
-    token = settings.telegram_bot_token.strip()
-    chat_id = settings.telegram_chat_id.strip()
-    if not token or not chat_id or not drafts:
+    chat_ids = get_telegram_chat_ids()
+    if not chat_ids or not drafts:
         return False
 
+    settings = get_settings()
     video_url = f"https://www.youtube.com/watch?v={youtube_video_id}"
     queue_url = f"{settings.public_base_url.rstrip('/')}/queue"
 
@@ -65,29 +116,13 @@ async def send_drafts_alert(
                 ]
             )
 
-    message = "\n".join(lines)[:4000]
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload: dict = {
-        "chat_id": chat_id,
-        "text": message,
-        "disable_web_page_preview": True,
-    }
-    if keyboard_rows:
-        payload["reply_markup"] = {"inline_keyboard": keyboard_rows}
-
-    try:
-        if client is not None:
-            resp = await client.post(url, json=payload, timeout=10.0)
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as owned_client:
-                resp = await owned_client.post(url, json=payload)
-        if resp.status_code >= 400:
-            logger.warning("Telegram alert failed: HTTP %s", resp.status_code)
-            return False
-        return True
-    except httpx.HTTPError as exc:
-        logger.warning("Telegram alert network error: %s", exc)
-        return False
+    reply_markup = {"inline_keyboard": keyboard_rows} if keyboard_rows else None
+    return await _send_message_to_chats(
+        chat_ids,
+        "\n".join(lines),
+        reply_markup=reply_markup,
+        client=client,
+    )
 
 
 async def answer_callback_query(
@@ -147,12 +182,11 @@ async def send_reply_alert(
     client: httpx.AsyncClient | None = None,
 ) -> bool:
     """Send a best-effort Telegram alert when someone replies to our posted comment."""
-    settings = get_settings()
-    token = settings.telegram_bot_token.strip()
-    chat_id = settings.telegram_chat_id.strip()
-    if not token or not chat_id:
+    chat_ids = get_telegram_chat_ids()
+    if not chat_ids:
         return False
 
+    settings = get_settings()
     reply_url = f"https://www.youtube.com/watch?v={youtube_video_id}&lc={youtube_reply_id}"
     reports_url = f"{settings.public_base_url.rstrip('/')}/reports"
 
@@ -167,23 +201,4 @@ async def send_reply_alert(
         f"Reply from {author_name}:",
         reply_text[:1500],
     ]
-    message = "\n".join(lines)[:4000]
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": message,
-        "disable_web_page_preview": True,
-    }
-    try:
-        if client is not None:
-            resp = await client.post(url, json=payload, timeout=10.0)
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as owned_client:
-                resp = await owned_client.post(url, json=payload)
-        if resp.status_code >= 400:
-            logger.warning("Telegram reply alert failed: HTTP %s", resp.status_code)
-            return False
-        return True
-    except httpx.HTTPError as exc:
-        logger.warning("Telegram reply alert network error: %s", exc)
-        return False
+    return await _send_message_to_chats(chat_ids, "\n".join(lines), client=client)
