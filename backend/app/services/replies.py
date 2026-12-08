@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import legacy_owner_migrated
 from app.db import async_session_factory
-from app.models import AppSettings, Comment, CommentReply, Video, Workspace
+from app.models import AppSettings, Comment, CommentReply, User, Video, Workspace
 from app.services.app_settings import get_or_create_app_settings
 from app.services.telegram import send_reply_alert
 from app.services.workspace_telegram import enqueue_alert
@@ -32,8 +32,10 @@ async def poll_workspace_replies() -> None:
         due = (
             await session.scalars(
                 select(Workspace.id)
+                .join(User, User.id == Workspace.owner_user_id)
                 .outerjoin(AppSettings)
                 .where(
+                    User.is_active.is_(True),
                     Workspace.closed_at.is_(None),
                     func.coalesce(AppSettings.reply_polling_enabled, True),
                     (AppSettings.last_reply_poll_at.is_(None))

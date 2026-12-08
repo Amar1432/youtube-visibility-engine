@@ -142,4 +142,5 @@ async def me(
         can_enroll_email=(
             workspace_id is not None and user.username is not None and user.email is None
         ),
+        is_superadmin=user.is_superadmin,
     )

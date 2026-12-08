@@ -62,6 +62,7 @@ class UserResponse(BaseModel):
     username: str
     workspace_id: int | None
     can_enroll_email: bool
+    is_superadmin: bool = False
 
 
 class StatusResponse(BaseModel):
@@ -318,3 +319,134 @@ class CheckRepliesResponse(BaseModel):
 
     checked_comments: int
     new_replies: int
+
+
+class AdminPlatformLimitsResponse(BaseModel):
+    """Effective global limits and live service usage counts for the superadmin."""
+
+    registration_enabled: bool
+    max_active_accounts: int
+    max_monitored_channels: int
+    workspace_follow_limit: int
+    workspace_daily_generation_limit: int
+    global_daily_generation_limit: int
+    daily_publish_limit: int
+    global_daily_publish_limit: int
+    active_accounts_count: int
+    monitored_channels_count: int
+    global_generation_used_today: int
+    global_publish_used_today: int
+
+
+class AdminPlatformLimitsUpdate(BaseModel):
+    """Superadmin updates to global defaults (null clears an override back to env default)."""
+
+    registration_enabled: bool | None = None
+    max_active_accounts: int | None = Field(default=None, ge=1, le=100000)
+    max_monitored_channels: int | None = Field(default=None, ge=1, le=100000)
+    workspace_follow_limit: int | None = Field(default=None, ge=1, le=10000)
+    workspace_daily_generation_limit: int | None = Field(default=None, ge=1, le=100000)
+    global_daily_generation_limit: int | None = Field(default=None, ge=1, le=1000000)
+    daily_publish_limit: int | None = Field(default=None, ge=1, le=10000)
+    global_daily_publish_limit: int | None = Field(default=None, ge=1, le=1000000)
+
+
+class AdminUserItem(BaseModel):
+    """Non-sensitive account, workspace usage, and effective limit summary."""
+
+    id: int
+    email: str | None
+    username: str | None
+    is_active: bool
+    is_superadmin: bool
+    email_verified_at: datetime | None
+    closed_at: datetime | None
+    created_at: datetime
+    workspace_id: int | None
+    active_follows_count: int
+    follow_limit_override: int | None
+    effective_follow_limit: int
+    generation_used_today: int
+    daily_generation_limit_override: int | None
+    effective_daily_generation_limit: int
+    publish_used_today: int
+    daily_publish_limit_override: int | None
+    effective_daily_publish_limit: int
+    oauth_connected: bool
+    telegram_connected: bool
+
+
+class AdminUserCreateRequest(BaseModel):
+    """Superadmin user creation request with explicit or generated password."""
+
+    email: str = Field(min_length=3, max_length=254)
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+    generate_password: bool = False
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return EmailRequest.normalize_email(value)
+
+    @model_validator(mode="after")
+    def validate_password_mode(self) -> "AdminUserCreateRequest":
+        if self.generate_password and self.password is not None:
+            raise ValueError("Specify either password or generate_password, not both")
+        if not self.generate_password and not self.password:
+            raise ValueError("Password is required unless generate_password is true")
+        return self
+
+
+class AdminUserCreatedResponse(BaseModel):
+    """Created account summary plus optional one-time generated password."""
+
+    user: AdminUserItem
+    generated_password: str | None = None
+
+
+class AdminUserUpdateRequest(BaseModel):
+    """Superadmin updates to a user's email or active status."""
+
+    email: str | None = Field(default=None, min_length=3, max_length=254)
+    is_active: bool | None = None
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return EmailRequest.normalize_email(value)
+
+
+class AdminPasswordResetRequest(BaseModel):
+    """Superadmin password reset via explicit password, generated password, or email link."""
+
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+    generate_password: bool = False
+    send_reset_email: bool = False
+
+    @model_validator(mode="after")
+    def validate_reset_mode(self) -> "AdminPasswordResetRequest":
+        modes = int(self.password is not None) + int(self.generate_password) + int(
+            self.send_reset_email
+        )
+        if modes != 1:
+            raise ValueError(
+                "Specify exactly one of password, generate_password, or send_reset_email"
+            )
+        return self
+
+
+class AdminPasswordResetResponse(BaseModel):
+    """Password reset status with optional one-time generated password."""
+
+    status: str
+    generated_password: str | None = None
+
+
+class AdminWorkspaceLimitsUpdate(BaseModel):
+    """Per-workspace limit overrides (null clears an override back to global default)."""
+
+    follow_limit: int | None = Field(default=None, ge=1, le=10000)
+    daily_generation_limit: int | None = Field(default=None, ge=1, le=100000)
+    daily_publish_limit: int | None = Field(default=None, ge=1, le=10000)

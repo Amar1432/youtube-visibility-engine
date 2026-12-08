@@ -35,6 +35,7 @@ from app.schemas import (
 )
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import check_draft_text, validate_candidate
+from app.services.limits import get_workspace_limits
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.publishing import (
     active_source,
@@ -511,10 +512,12 @@ async def regenerate_comment(
         # Commit the charge before the provider call so a failed attempt still counts.
         workspace = await lock_workspace(db, workspace_id)
         now = datetime.now(UTC)
-        settings = get_settings()
-        resumes_at = generation_resumes_at(workspace, now)
+        platform, ws_limits = await get_workspace_limits(db, workspace_id)
+        resumes_at = generation_resumes_at(
+            workspace, now, daily_limit=ws_limits.daily_generation_limit
+        )
         if resumes_at is None and (
-            await global_generation_used_today(db, now) >= settings.global_daily_generation_limit
+            await global_generation_used_today(db, now) >= platform.global_daily_generation_limit
         ):
             resumes_at = next_kolkata_midnight(now)
         if resumes_at is not None:
@@ -678,10 +681,10 @@ async def publish_comment(
             status_code=409, detail="Publish confirmation changed or expired. Open Publish again."
         )
     due_at = datetime.now(UTC) + timedelta(seconds=payload.delay_seconds)
-    settings = get_settings()
+    platform, ws_limits = await get_workspace_limits(db, workspace_id)
     used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
     global_used = await count_daily_capacity_used(db, None, now_utc=due_at)
-    if used >= settings.daily_publish_limit or global_used >= settings.global_daily_publish_limit:
+    if used >= ws_limits.daily_publish_limit or global_used >= platform.global_daily_publish_limit:
         raise HTTPException(
             status_code=429, detail="Daily publishing limit reached. Draft remains approved."
         )

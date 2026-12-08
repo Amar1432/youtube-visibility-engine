@@ -12,6 +12,55 @@ export interface User {
   username: string;
   workspace_id: number | null;
   can_enroll_email: boolean;
+  is_superadmin: boolean;
+}
+
+export interface AdminPlatformLimits {
+  registration_enabled: boolean;
+  max_active_accounts: number;
+  max_monitored_channels: number;
+  workspace_follow_limit: number;
+  workspace_daily_generation_limit: number;
+  global_daily_generation_limit: number;
+  daily_publish_limit: number;
+  global_daily_publish_limit: number;
+  active_accounts_count: number;
+  monitored_channels_count: number;
+  global_generation_used_today: number;
+  global_publish_used_today: number;
+}
+
+export interface AdminUserItem {
+  id: number;
+  email: string | null;
+  username: string | null;
+  is_active: boolean;
+  is_superadmin: boolean;
+  email_verified_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  workspace_id: number | null;
+  active_follows_count: number;
+  follow_limit_override: number | null;
+  effective_follow_limit: number;
+  generation_used_today: number;
+  daily_generation_limit_override: number | null;
+  effective_daily_generation_limit: number;
+  publish_used_today: number;
+  daily_publish_limit_override: number | null;
+  effective_daily_publish_limit: number;
+  oauth_connected: boolean;
+  telegram_connected: boolean;
+}
+
+export interface AdminUserCreatedResponse {
+  user: AdminUserItem;
+  generated_password: string | null;
+}
+
+export interface AdminPasswordResetResponse {
+  status: string;
+  generated_password: string | null;
 }
 
 export interface Analytics {

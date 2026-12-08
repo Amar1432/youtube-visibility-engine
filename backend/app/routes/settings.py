@@ -6,12 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import WorkspaceRead, WorkspaceWrite
-from app.config import get_settings
 from app.db import get_db
 from app.jobs import reschedule_reply_checker
 from app.models import OAuthAccount
 from app.schemas import SettingsResponse, SettingsUpdateRequest
 from app.services.app_settings import get_or_create_app_settings
+from app.services.limits import get_workspace_limits
 from app.services.nebius import DEFAULT_SYSTEM_PROMPT
 from app.services.publishing import (
     cancel_pending_posts,
@@ -23,8 +23,8 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 
 async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -> SettingsResponse:
-    settings = get_settings()
     app_settings = await get_or_create_app_settings(db, workspace_id)
+    _, ws_limits = await get_workspace_limits(db, workspace_id)
     account = await db.scalar(
         select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
     )
@@ -34,7 +34,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             posting_channel_id=None,
             posting_channel_name=None,
             publishing_enabled=False,
-            daily_publish_limit=settings.daily_publish_limit,
+            daily_publish_limit=ws_limits.daily_publish_limit,
             daily_used_count=0,
             reply_polling_enabled=app_settings.reply_polling_enabled,
             reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
@@ -53,7 +53,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         posting_channel_id=account.posting_channel_id,
         posting_channel_name=account.posting_channel_name,
         publishing_enabled=account.publishing_enabled,
-        daily_publish_limit=settings.daily_publish_limit,
+        daily_publish_limit=ws_limits.daily_publish_limit,
         daily_used_count=used,
         reply_polling_enabled=app_settings.reply_polling_enabled,
         reply_check_interval_seconds=app_settings.reply_check_interval_seconds,

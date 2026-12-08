@@ -13,6 +13,7 @@ import {
   Moon,
   Radio,
   Settings,
+  Shield,
   ListChecks,
   Sun,
   X,
@@ -134,9 +135,13 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
     );
   }
 
-  const items = user.workspace_id === null
-    ? NAV_ITEMS
-    : [...NAV_ITEMS, { href: "/onboarding", label: "Workspace setup", icon: ListChecks }];
+  const items = [
+    ...NAV_ITEMS,
+    ...(user.workspace_id === null
+      ? []
+      : [{ href: "/onboarding", label: "Workspace setup", icon: ListChecks }]),
+    ...(user.is_superadmin ? [{ href: "/admin", label: "Admin", icon: Shield }] : []),
+  ];
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-3">

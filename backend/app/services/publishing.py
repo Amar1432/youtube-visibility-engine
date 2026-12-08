@@ -6,15 +6,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Comment, OAuthAccount, Video, WorkspaceFollow
+from app.models import Comment, OAuthAccount, User, Video, Workspace, WorkspaceFollow
 from app.routes.analytics import get_kolkata_period_bounds
 from app.security import token_digest
 from app.services.comment_checks import check_draft_text
+from app.services.limits import get_workspace_limits
 from app.services.oauth import OAuthError, get_valid_access_token
 from app.services.workspace_videos import lock_video_state
 from app.services.youtube import YouTubePublishError, YouTubeUncertainError, post_top_level_comment
 
-_RESERVATION_STATES = ("posted", "scheduled", "publishing", "uncertain")
+RESERVATION_STATES = ("posted", "scheduled", "publishing", "uncertain")
+_RESERVATION_STATES = RESERVATION_STATES
+
+
+def counted_comment_at():
+    """Return the SQL expression used to bucket reserved/posted comments by Kolkata day."""
+    return case(
+        (Comment.state == "posted", Comment.posted_at),
+        (Comment.state == "scheduled", Comment.due_at),
+        else_=func.coalesce(Comment.in_flight_at, Comment.due_at),
+    )
 
 
 async def lock_publish_scope(db: AsyncSession, workspace_id: int | None) -> None:
@@ -116,11 +127,7 @@ async def count_daily_capacity_used(
 ) -> int:
     """Count posts and reservations for one channel or globally across the service."""
     start_utc, end_utc = get_kolkata_period_bounds("day", now_utc)
-    counted_at = case(
-        (Comment.state == "posted", Comment.posted_at),
-        (Comment.state == "scheduled", Comment.due_at),
-        else_=func.coalesce(Comment.in_flight_at, Comment.due_at),
-    )
+    counted_at = counted_comment_at()
     stmt = (
         select(func.count())
         .select_from(Comment)
@@ -252,18 +259,33 @@ async def _validate_send(
     elif await reserved_video(session, comment, account.posting_channel_id):
         reset_to_approved(comment, "This video already has a post or reservation for this identity")
     elif (
-        await count_daily_capacity_used(
-            session, account.posting_channel_id, now_utc=now, exclude_comment_id=comment.id
+        comment.workspace_id is not None
+        and not await session.scalar(
+            select(User.is_active)
+            .join(Workspace, Workspace.owner_user_id == User.id)
+            .where(
+                Workspace.id == comment.workspace_id,
+                Workspace.closed_at.is_(None),
+                User.is_active.is_(True),
+            )
         )
-        >= get_settings().daily_publish_limit
-        or await count_daily_capacity_used(
-            session, None, now_utc=now, exclude_comment_id=comment.id
-        )
-        >= get_settings().global_daily_publish_limit
     ):
-        reset_to_approved(comment, "Daily publishing limit reached. Draft remains approved.")
+        reset_to_approved(comment, "Account is suspended or closed")
     else:
-        return account
+        platform, ws_limits = await get_workspace_limits(session, comment.workspace_id)
+        if (
+            await count_daily_capacity_used(
+                session, account.posting_channel_id, now_utc=now, exclude_comment_id=comment.id
+            )
+            >= ws_limits.daily_publish_limit
+            or await count_daily_capacity_used(
+                session, None, now_utc=now, exclude_comment_id=comment.id
+            )
+            >= platform.global_daily_publish_limit
+        ):
+            reset_to_approved(comment, "Daily publishing limit reached. Draft remains approved.")
+        else:
+            return account
     return None
 
 

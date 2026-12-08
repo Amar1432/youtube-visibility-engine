@@ -95,6 +95,30 @@ WorkspaceRead = Annotated[int | None, Depends(get_workspace_scope)]
 WorkspaceWrite = Annotated[int | None, Depends(require_workspace_write)]
 
 
+def require_superadmin(
+    user: Annotated[User, Depends(get_authenticated_user)],
+) -> User:
+    """Require an active superadmin account."""
+    if not user.is_superadmin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmin access required",
+        )
+    return user
+
+
+def require_superadmin_write(
+    user: Annotated[User, Depends(require_superadmin)],
+    _: Annotated[None, Depends(require_csrf)],
+) -> User:
+    """Require an active superadmin session and a valid CSRF token."""
+    return user
+
+
+SuperadminRead = Annotated[User, Depends(require_superadmin)]
+SuperadminWrite = Annotated[User, Depends(require_superadmin_write)]
+
+
 async def legacy_owner_migrated(db: AsyncSession) -> bool:
     """Detect when the private installation has moved its data into a workspace."""
     return (

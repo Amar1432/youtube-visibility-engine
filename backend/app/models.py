@@ -28,6 +28,14 @@ class User(Base):
     """Legacy username or verified email account."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        Index(
+            "uq_users_single_superadmin",
+            "is_superadmin",
+            unique=True,
+            postgresql_where=text("is_superadmin IS TRUE"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
@@ -36,6 +44,9 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(Integer, server_default="0")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_superadmin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -67,6 +78,17 @@ class Workspace(Base):
     """Personal workspace owned by one user."""
 
     __tablename__ = "workspaces"
+    __table_args__ = (
+        CheckConstraint("follow_limit IS NULL OR follow_limit >= 1", name="ck_ws_follow_limit"),
+        CheckConstraint(
+            "daily_generation_limit IS NULL OR daily_generation_limit >= 1",
+            name="ck_ws_daily_generation_limit",
+        ),
+        CheckConstraint(
+            "daily_publish_limit IS NULL OR daily_publish_limit >= 1",
+            name="ck_ws_daily_publish_limit",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
@@ -75,6 +97,62 @@ class Workspace(Base):
     generation_day: Mapped[date | None] = mapped_column(Date)
     generation_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     last_generation_claim_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    follow_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    daily_generation_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    daily_publish_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class PlatformLimits(Base):
+    """Singleton superadmin-editable defaults overriding env-configured capacity limits."""
+
+    __tablename__ = "platform_limits"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_platform_limits_singleton"),
+        CheckConstraint(
+            "max_active_accounts IS NULL OR max_active_accounts >= 1",
+            name="ck_pl_max_active_accounts",
+        ),
+        CheckConstraint(
+            "max_monitored_channels IS NULL OR max_monitored_channels >= 1",
+            name="ck_pl_max_monitored_channels",
+        ),
+        CheckConstraint(
+            "workspace_follow_limit IS NULL OR workspace_follow_limit >= 1",
+            name="ck_pl_workspace_follow_limit",
+        ),
+        CheckConstraint(
+            "workspace_daily_generation_limit IS NULL OR workspace_daily_generation_limit >= 1",
+            name="ck_pl_workspace_daily_generation_limit",
+        ),
+        CheckConstraint(
+            "global_daily_generation_limit IS NULL OR global_daily_generation_limit >= 1",
+            name="ck_pl_global_daily_generation_limit",
+        ),
+        CheckConstraint(
+            "daily_publish_limit IS NULL OR daily_publish_limit >= 1",
+            name="ck_pl_daily_publish_limit",
+        ),
+        CheckConstraint(
+            "global_daily_publish_limit IS NULL OR global_daily_publish_limit >= 1",
+            name="ck_pl_global_daily_publish_limit",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    registration_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    max_active_accounts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_monitored_channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    workspace_follow_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    workspace_daily_generation_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    global_daily_generation_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    daily_publish_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    global_daily_publish_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
 
 
 class WorkspaceFollow(Base):

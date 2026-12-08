@@ -14,7 +14,7 @@
 
 | Topic | First release |
 | --- | --- |
-| Account model | One owner and one personal workspace per account. Free registration with operator-configured usage limits. Paid plans, billing, team invitations and roles are deferred. |
+| Account model | One owner and one personal workspace per account, plus a single operator superadmin. Free registration with operator-configured global defaults and per-workspace limit overrides. Paid plans, billing, team invitations and multi-admin roles remain deferred. |
 | Google | Email/password for app access and optional Google OAuth for publishing. One active posting channel per workspace. A posting channel can be linked to only one workspace at a time. |
 | Multiple users following the same channel | Share public feed delivery and metadata retrieval. Each follower gets private settings, processing, drafts and review history. |
 | Posting on the same video | Different users may each explicitly post once using distinct identities. Enforce one successful top-level post per workspace/video **and** per posting-channel/video across reconnects. Keep the existing 20-per-posting-channel daily cap and Asia/Kolkata calendar. |
@@ -38,6 +38,8 @@ Derive ownership from the authenticated session. Scope reads, mutations, aggrega
 **Telegram.** Accept the bot token through authenticated Settings, encrypt it, validate the bot identity and prevent duplicate active bindings. Give the owner a short-lived, single-use pairing code to send in a private chat. Show the detected destination and require acceptance in Settings before delivering private content. Authenticate each bot webhook and match its binding, chat, sender and target workspace on every action. Replayed updates have at most one effect. Unlinking or rotating a bot invalidates old callbacks and pending alerts for that binding. Show a recoverable connection error if delivery fails.
 
 **Account lifecycle.** Verification and reset links expire after one use. A reset invalidates existing sessions. Rate-limit registration, login and recovery. On account closure, confirm the action, disable sessions and jobs, revoke integrations and remove private data under the published retention schedule. Preserve only the minimum records required to reconcile uncertain sends and enforce posting limits under that schedule. Other users keep their follows and history.
+
+**Superadmin & operator governance.** Exactly one superadmin account (`is_superadmin = true`, assigned to the existing `admin` owner) is permitted and cannot be suspended, closed, or duplicated through the UI. The superadmin may manage global default limits, per-workspace limit overrides (`follow_limit`, `daily_generation_limit`, `daily_publish_limit`), reset a workspace's daily generation count, and create, update, suspend/reactivate, reset/generate passwords for, or close other user accounts. All superadmin actions must respect workspace privacy and Google OAuth boundaries: the superadmin can inspect account identity, status, follow counts, usage counters, and boolean integration states, and must never view or use another user's Google OAuth tokens, posting identity/channel writes, Telegram bot credentials/chats, custom prompts, or comment drafts and replies.
 
 ## Release acceptance
 

@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Channel, Video, Workspace, WorkspaceFollow, WorkspaceVideo
+from app.models import Channel, User, Video, Workspace, WorkspaceFollow, WorkspaceVideo
+from app.services.limits import get_effective_platform_limits
 
 _KOLKATA = ZoneInfo("Asia/Kolkata")
 WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
@@ -18,12 +19,16 @@ def next_kolkata_midnight(now: datetime) -> datetime:
     return datetime.combine(local_day + timedelta(days=1), time.min, _KOLKATA)
 
 
-def generation_resumes_at(workspace: Workspace, now: datetime) -> datetime | None:
+def generation_resumes_at(
+    workspace: Workspace, now: datetime, *, daily_limit: int | None = None
+) -> datetime | None:
     local_day = now.astimezone(_KOLKATA).date()
-    if (
-        workspace.generation_day == local_day
-        and workspace.generation_attempts >= get_settings().workspace_daily_generation_limit
-    ):
+    limit = (
+        daily_limit
+        if daily_limit is not None
+        else get_settings().workspace_daily_generation_limit
+    )
+    if workspace.generation_day == local_day and workspace.generation_attempts >= limit:
         return next_kolkata_midnight(now)
     return None
 
@@ -98,17 +103,19 @@ async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
 
 async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     now = datetime.now(UTC)
-    settings = get_settings()
+    platform = await get_effective_platform_limits(db)
     await lock_global_generation_budget(db)
-    if await global_generation_used_today(db, now) >= settings.global_daily_generation_limit:
+    if await global_generation_used_today(db, now) >= platform.global_daily_generation_limit:
         return None
     local_day = now.astimezone(_KOLKATA).date()
-    limit = settings.workspace_daily_generation_limit
+    default_limit = platform.workspace_daily_generation_limit
     row = (
         await db.execute(
             select(WorkspaceVideo, Workspace)
             .join(Workspace, Workspace.id == WorkspaceVideo.workspace_id)
+            .join(User, User.id == Workspace.owner_user_id)
             .where(
+                User.is_active.is_(True),
                 Workspace.closed_at.is_(None),
                 (
                     (WorkspaceVideo.processing_state == "eligible")
@@ -122,7 +129,10 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
                     & (WorkspaceVideo.claimed_at <= now - WORKSPACE_CLAIM_TIMEOUT)
                 ),
                 Workspace.generation_day.is_distinct_from(local_day)
-                | (Workspace.generation_attempts < limit),
+                | (
+                    Workspace.generation_attempts
+                    < func.coalesce(Workspace.daily_generation_limit, default_limit)
+                ),
             )
             .order_by(
                 Workspace.last_generation_claim_at.asc().nullsfirst(),

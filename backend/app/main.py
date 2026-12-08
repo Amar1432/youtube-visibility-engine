@@ -11,6 +11,7 @@ from app.auth import legacy_owner_migrated
 from app.db import async_session_factory, check_db_connection, engine
 from app.jobs import reschedule_reply_checker, start_scheduler, stop_scheduler
 from app.routes.accounts import router as accounts_router
+from app.routes.admin import router as admin_router
 from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
@@ -92,6 +93,7 @@ api_router.include_router(analytics_router)
 api_router.include_router(oauth_router)
 api_router.include_router(settings_router)
 api_router.include_router(telegram_settings_router)
+api_router.include_router(admin_router)
 
 
 @api_router.get("/health", response_model=StatusResponse, tags=["health"])

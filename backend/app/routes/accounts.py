@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from app.schemas import AccountTokenRequest, EmailRequest, PasswordConfirmation,
 from app.security import LoginRateLimiter, hash_account_password, verify_password
 from app.services.account_closure import close_account
 from app.services.account_email import send_account_link
+from app.services.limits import count_active_accounts, get_effective_platform_limits
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -42,18 +43,18 @@ def _rate_limit(request: Request) -> None:
 router.dependencies.append(Depends(_rate_limit))
 
 
-def _mail_settings() -> Settings:
+def require_mail_settings() -> Settings:
     settings = get_settings()
     if not settings.smtp_host or not settings.smtp_from:
         raise HTTPException(503, "Account email is temporarily unavailable")
     return settings
 
 
-def _registration_settings() -> Settings:
-    settings = get_settings()
-    if not settings.registration_enabled:
+async def _require_registration_open(db: AsyncSession) -> Settings:
+    platform = await get_effective_platform_limits(db)
+    if not platform.registration_enabled:
         raise HTTPException(404, "Registration is closed")
-    return settings
+    return get_settings()
 
 
 def _digest(token: str) -> str:
@@ -69,7 +70,7 @@ async def _deliver_link(settings: Settings, email: str, purpose: str, token: str
             await session.execute(delete(AccountLink).where(AccountLink.digest == _digest(token)))
 
 
-async def _issue_link(
+async def issue_account_link(
     db: AsyncSession,
     settings: Settings,
     background: BackgroundTasks,
@@ -121,15 +122,10 @@ async def _consume_link(
     return link
 
 
-async def _require_account_capacity(
-    db: AsyncSession, settings: Settings, *, lock: bool = False
-) -> None:
-    if lock:
-        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("active accounts"))))
-    active_accounts = await db.scalar(
-        select(func.count()).select_from(User).where(User.is_active.is_(True))
-    )
-    if (active_accounts or 0) >= settings.max_active_accounts:
+async def _require_account_capacity(db: AsyncSession, *, lock: bool = False) -> None:
+    platform = await get_effective_platform_limits(db)
+    active_accounts = await count_active_accounts(db, lock=lock)
+    if active_accounts >= platform.max_active_accounts:
         raise HTTPException(503, "Registration capacity reached. Please try again later.")
 
 
@@ -137,18 +133,18 @@ async def _require_account_capacity(
 async def register(
     payload: EmailRequest, db: Session, background: BackgroundTasks
 ) -> StatusResponse:
-    settings = _registration_settings()
-    _mail_settings()
-    await _require_account_capacity(db, settings)
+    await _require_registration_open(db)
+    settings = require_mail_settings()
+    await _require_account_capacity(db)
     if await db.scalar(select(User.id).where(User.email == payload.email)) is None:
-        await _issue_link(db, settings, background, purpose="register", email=payload.email)
+        await issue_account_link(db, settings, background, purpose="register", email=payload.email)
     return StatusResponse(status="accepted")
 
 
 @router.post("/register/verify", response_model=StatusResponse, status_code=201)
 async def verify_registration(payload: PasswordConfirmation, db: Session) -> StatusResponse:
-    settings = _registration_settings()
-    await _require_account_capacity(db, settings, lock=True)
+    await _require_registration_open(db)
+    await _require_account_capacity(db, lock=True)
     link = await _consume_link(db, payload.token, "register")
     user_id = await db.scalar(
         insert(User)
@@ -171,7 +167,7 @@ async def verify_registration(payload: PasswordConfirmation, db: Session) -> Sta
 async def forgot_password(
     payload: EmailRequest, db: Session, background: BackgroundTasks
 ) -> StatusResponse:
-    settings = _mail_settings()
+    settings = require_mail_settings()
     user_id = await db.scalar(
         select(User.id).where(
             User.email == payload.email,
@@ -180,7 +176,7 @@ async def forgot_password(
         )
     )
     if user_id is not None:
-        await _issue_link(
+        await issue_account_link(
             db, settings, background, purpose="reset", email=payload.email, user_id=user_id
         )
     return StatusResponse(status="accepted")
@@ -213,12 +209,12 @@ async def reset_password(payload: PasswordConfirmation, db: Session) -> StatusRe
 async def enroll_email(
     payload: EmailRequest, user: LegacyUser, db: Session, background: BackgroundTasks
 ) -> StatusResponse:
-    settings = _mail_settings()
+    settings = require_mail_settings()
     workspace = await db.scalar(select(Workspace.id).where(Workspace.owner_user_id == user.id))
     if user.email is not None or workspace is None:
         raise HTTPException(409, "Email enrollment is unavailable for this account")
     if await db.scalar(select(User.id).where(User.email == payload.email)) is None:
-        await _issue_link(
+        await issue_account_link(
             db, settings, background, purpose="enroll", email=payload.email, user_id=user.id
         )
     return StatusResponse(status="accepted")
@@ -259,15 +255,16 @@ class CloseAccountRequest(BaseModel):
 
 
 @router.get("/notices", response_model=NoticesResponse)
-async def get_public_notices() -> NoticesResponse:
+async def get_public_notices(db: Session) -> NoticesResponse:
     """Return support contact and published data retention schedule."""
     settings = get_settings()
+    platform = await get_effective_platform_limits(db)
     return NoticesResponse(
         support_contact=settings.support_contact.strip(),
         retry_detail_retention_days=settings.retry_detail_retention_days,
         youtube_data_retention_days=settings.youtube_data_retention_days,
         closed_account_retention_days=settings.closed_account_retention_days,
-        public_signup_enabled=settings.registration_enabled,
+        public_signup_enabled=platform.registration_enabled,
     )
 
 

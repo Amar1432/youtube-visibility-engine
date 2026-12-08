@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import WorkspaceRead, WorkspaceWrite
-from app.config import get_settings
 from app.db import get_db
 from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import (
@@ -18,6 +17,7 @@ from app.schemas import (
     StatusResponse,
     SubscriptionResponse,
 )
+from app.services.limits import get_effective_platform_limits, get_workspace_limits
 from app.services.publishing import lock_publish_scope
 from app.services.subscriptions import (
     has_followers,
@@ -127,7 +127,8 @@ async def create_channel(
         await db.execute(
             select(func.pg_advisory_xact_lock(func.hashtext("workspace follows"), workspace_id))
         )
-        follow_limit = get_settings().workspace_follow_limit
+        _, ws_limits = await get_workspace_limits(db, workspace_id)
+        follow_limit = ws_limits.follow_limit
         active_follows = await db.scalar(
             select(func.count())
             .select_from(WorkspaceFollow)
@@ -211,10 +212,11 @@ async def _commit_lease_change(db: AsyncSession, channel: Channel) -> None:
 async def _require_monitored_channel_capacity(db: AsyncSession, channel_id: int) -> None:
     if await has_followers(db, channel_id):
         return
+    platform = await get_effective_platform_limits(db)
     monitored = await db.scalar(
         select(func.count()).select_from(Channel).where(monitored_channel())
     )
-    if (monitored or 0) >= get_settings().max_monitored_channels:
+    if (monitored or 0) >= platform.max_monitored_channels:
         raise HTTPException(
             status_code=503,
             detail="Channel monitoring capacity reached. Please try again later.",

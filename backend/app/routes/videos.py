@@ -8,6 +8,7 @@ from app.auth import WorkspaceRead
 from app.db import get_db
 from app.models import Video, Workspace, WorkspaceVideo
 from app.schemas import VideoResponse
+from app.services.limits import get_workspace_limits
 from app.services.workspace_videos import (
     WORKSPACE_CLAIM_TIMEOUT,
     generation_resumes_at,
@@ -35,8 +36,12 @@ async def list_videos(
     now = datetime.now(UTC)
     resumes_at = None
     if workspace_id is not None:
+        _, ws_limits = await get_workspace_limits(db, workspace_id)
         workspace = await db.get(Workspace, workspace_id)
-        resumes_at = generation_resumes_at(workspace, now)
+        if workspace is not None:
+            resumes_at = generation_resumes_at(
+                workspace, now, daily_limit=ws_limits.daily_generation_limit
+            )
     responses = []
     for v, work, label in videos:
         limited = (

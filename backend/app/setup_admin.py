@@ -31,6 +31,7 @@ async def ensure_admin_user(
         username=clean_username,
         password_hash=hash_password(password),
         is_active=True,
+        is_superadmin=True,
     )
     session.add(user)
     await session.commit()
