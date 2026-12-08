@@ -20,6 +20,7 @@ from app.services.nebius import (
     NebiusOutputError,
     NebiusTransientError,
     generate_initial_drafts,
+    has_sufficient_metadata,
     request_replacement_drafts,
 )
 from app.services.subscriptions import lock_channel
@@ -172,6 +173,19 @@ async def generate_drafts_for_video(
     source_metadata_text = f"{title}\n{description}"
     app_settings = await get_or_create_app_settings(session, workspace_id)
     target_count = max(1, min(5, app_settings.suggested_comment_count))
+    if not has_sufficient_metadata(title, description):
+        if workspace_id is not None:
+            work = await _lock_workspace_claim(session, video, workspace_id, claimed_at)
+            if work is None:
+                return
+        work.processing_state = "insufficient_context"
+        work.status_reason = "Insufficient context"
+        work.last_error = None
+        work.ready_at = now
+        work.claimed_at = None
+        work.next_retry_at = None
+        await session.commit()
+        return
     if workspace_id is not None:
         await session.commit()
 
@@ -252,9 +266,11 @@ async def generate_drafts_for_video(
         source_metadata_text=source_metadata_text,
     )
 
-    # Batch invalid candidates into at most one replacement request.
+    # Batch invalid candidates into at most one replacement request only when fewer than
+    # min(3, target_count) valid drafts passed, avoiding a second round-trip for minor gaps.
     valid_failed = [(t, r) for t, r in failed if t in VALID_TONES]
-    if len(accepted) < target_count and valid_failed and not work.replacement_used:
+    min_acceptable = min(3, target_count)
+    if len(accepted) < min_acceptable and valid_failed and not work.replacement_used:
         work.replacement_used = True
         await session.commit()
 

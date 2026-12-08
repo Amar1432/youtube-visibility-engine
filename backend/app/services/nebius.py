@@ -1,12 +1,27 @@
 import asyncio
 import json
+import logging
+import re
 from typing import Any
 
 import httpx
 
 from app.config import get_settings
 
+logger = logging.getLogger(__name__)
 _provider_lock = asyncio.Lock()
+_http_client: httpx.AsyncClient | None = None
+
+_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.I)
+_HASHTAG_RE = re.compile(r"(?:^|\s)#\w+")
+_TIMESTAMP_PREFIX_RE = re.compile(r"^\s*(?:\d{1,2}:)?\d{1,2}:\d{2}\s*[-–—|•]?\s*")
+_WORD_RE = re.compile(r"[A-Za-z0-9\u0900-\u097f]{2,}")
+_BOILERPLATE_LINE_RE = re.compile(
+    r"^\s*(?:subscribe|follow\s+(?:me|us)|join\s+(?:our\s+)?discord|patreon|merch|"
+    r"business\s+inquir|sponsor(?:ed\s+by)?|affiliate|use\s+code|promo\s+code|"
+    r"timestamps?|chapters?|music\s+(?:by|credits)|social\s+links?)\b",
+    re.I,
+)
 
 
 class NebiusError(Exception):
@@ -64,6 +79,23 @@ _LANGUAGE_INSTRUCTIONS = {
 }
 
 
+def build_directive_suffix(
+    comment_language: str = "english",
+    max_suggestions: int = 5,
+) -> str:
+    """Build per-workspace language and suggestion-count directives."""
+    lang_key = (comment_language or "english").strip().lower()
+    lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
+    if 1 <= max_suggestions < 5:
+        noun = "comment" if max_suggestions == 1 else "comments"
+        return (
+            f"{lang_note}\n"
+            f'Count requirement: Return at most {max_suggestions} {noun} in "comments", '
+            "choosing the strongest distinct tones."
+        )
+    return lang_note
+
+
 def build_system_prompt(
     comment_language: str = "english",
     custom_prompt: str | None = None,
@@ -71,25 +103,71 @@ def build_system_prompt(
 ) -> str:
     """Build the system prompt from custom or default template plus language directive."""
     base = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
-    lang_key = (comment_language or "english").strip().lower()
-    lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
-    if 1 <= max_suggestions < 5:
-        noun = "comment" if max_suggestions == 1 else "comments"
-        return (
-            f"{base}\n\n{lang_note}\n\n"
-            f'Count requirement: Return at most {max_suggestions} {noun} in "comments", '
-            "choosing the strongest distinct tones."
-        )
-    return f"{base}\n\n{lang_note}"
+    directives = build_directive_suffix(comment_language, max_suggestions=max_suggestions)
+    return f"{base}\n\n{directives}"
+
+
+def clean_video_description(description: str) -> str:
+    """Strip URLs, hashtags, timestamps, and boilerplate promo lines before slicing."""
+    cleaned_lines: list[str] = []
+    for raw_line in description.splitlines():
+        line = _URL_RE.sub("", raw_line)
+        line = _HASHTAG_RE.sub(" ", line)
+        line = _TIMESTAMP_PREFIX_RE.sub("", line).strip()
+        if not line:
+            continue
+        if _BOILERPLATE_LINE_RE.match(line) and len(_WORD_RE.findall(line)) <= 6:
+            continue
+        line = re.sub(r"\s{2,}", " ", line)
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)[:2000]
+
+
+def has_sufficient_metadata(title: str, description: str) -> bool:
+    """Return True when title + cleaned description contain enough context for drafting."""
+    clean_title = _HASHTAG_RE.sub(" ", _URL_RE.sub("", title))
+    clean_desc = clean_video_description(description)
+    words = _WORD_RE.findall(f"{clean_title} {clean_desc}")
+    return len(words) >= 4
 
 
 def build_untrusted_metadata_payload(title: str, category: str, description: str) -> dict[str, str]:
-    """Build the strictly bounded, untrusted metadata payload (max 2,000-char description)."""
+    """Build the strictly bounded, untrusted metadata payload (max 2,000-char cleaned desc)."""
     return {
         "title": title.strip(),
         "category": category.strip(),
-        "description": description.strip()[:2000],
+        "description": clean_video_description(description),
     }
+
+
+def _get_shared_http_client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=45.0)
+    return _http_client
+
+
+async def close_nebius_client() -> None:
+    """Close the shared keep-alive HTTP client on application shutdown."""
+    global _http_client
+    if _http_client is not None and not _http_client.is_closed:
+        await _http_client.aclose()
+    _http_client = None
+
+
+def _log_token_usage(model: str, data: dict[str, Any]) -> None:
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    logger.info(
+        "Nebius completion model=%s prompt_tokens=%s cached_tokens=%s completion_tokens=%s",
+        model,
+        usage.get("prompt_tokens"),
+        cached,
+        usage.get("completion_tokens"),
+    )
 
 
 async def _post_chat_completion(
@@ -111,11 +189,8 @@ async def _post_chat_completion(
 
     try:
         async with _provider_lock:
-            if client is not None:
-                response = await client.post(url, headers=headers, json=payload, timeout=45.0)
-            else:
-                async with httpx.AsyncClient(timeout=45.0) as owned_client:
-                    response = await owned_client.post(url, headers=headers, json=payload)
+            http_client = client if client is not None else _get_shared_http_client()
+            response = await http_client.post(url, headers=headers, json=payload, timeout=45.0)
     except httpx.HTTPError as exc:
         raise NebiusTransientError(f"Nebius API network error: {exc}") from exc
 
@@ -126,6 +201,7 @@ async def _post_chat_completion(
 
     try:
         data = response.json()
+        _log_token_usage(settings.nebius_model, data)
         content = data["choices"][0]["message"]["content"]
         parsed = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError) as exc:
@@ -147,14 +223,16 @@ async def generate_initial_drafts(
 ) -> dict[str, Any]:
     """Request context, drafts, and scores in one initial request per video."""
     metadata = build_untrusted_metadata_payload(title, category, description)
-    system_prompt = build_system_prompt(
-        comment_language, custom_prompt, max_suggestions=max_suggestions
-    )
+    # Keep the static system prompt identical across workspaces for prefix caching;
+    # place per-workspace language/count directives in the user message suffix.
+    system_prompt = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
+    directives = build_directive_suffix(comment_language, max_suggestions=max_suggestions)
     messages = [
         {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": (
+                f"{directives}\n\n"
                 f"Untrusted video metadata JSON:\n{json.dumps(metadata, ensure_ascii=False)}"
             ),
         },
@@ -174,7 +252,8 @@ async def request_replacement_drafts(
 ) -> dict[str, Any]:
     """Batch invalid candidates into at most one replacement request."""
     metadata = build_untrusted_metadata_payload(title, category, description)
-    system_prompt = build_system_prompt(comment_language, custom_prompt)
+    system_prompt = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
+    directives = build_directive_suffix(comment_language)
     instructions = {
         "untrusted_metadata": metadata,
         "replace_tones": [
@@ -187,6 +266,7 @@ async def request_replacement_drafts(
         {
             "role": "user",
             "content": (
+                f"{directives}\n\n"
                 "Regenerate ONLY the requested tones in 'replace_tones', fixing the listed "
                 "issues and avoiding overlap with 'avoid_similarity_with'. Return JSON with "
                 '"context" and "comments".\n'

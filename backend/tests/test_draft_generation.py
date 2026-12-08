@@ -13,7 +13,14 @@ from app.services.comment_checks import (
     validate_context,
 )
 from app.services.draft_generation import generate_drafts_for_video
-from app.services.nebius import NebiusOutputError, build_untrusted_metadata_payload
+from app.services.nebius import (
+    DEFAULT_SYSTEM_PROMPT,
+    NebiusOutputError,
+    build_untrusted_metadata_payload,
+    clean_video_description,
+    generate_initial_drafts,
+    has_sufficient_metadata,
+)
 from app.services.telegram import send_drafts_alert
 
 
@@ -511,3 +518,148 @@ async def test_legacy_telegram_alerts_and_old_actions_redirect_to_web(
         assert stored.state == "pending_review" and stored.approved_at is None
         assert stored.due_at is None
     post.assert_not_awaited()
+
+
+def test_description_cleaning_and_metadata_sufficiency() -> None:
+    noisy = (
+        "00:00 Intro\n"
+        "Learn how PostgreSQL advisory locks prevent race conditions in FastAPI.\n"
+        "Subscribe\n"
+        "Join our Discord: https://discord.gg/example\n"
+        "Check out https://example.com/sponsor #postgresql #fastapi #backend\n"
+    )
+    cleaned = clean_video_description(noisy)
+    assert "PostgreSQL advisory locks prevent race conditions in FastAPI." in cleaned
+    assert "https://" not in cleaned
+    assert "#postgresql" not in cleaned
+    assert "00:00" not in cleaned
+    assert "Subscribe" not in cleaned
+
+    assert has_sufficient_metadata("Clip", "#shorts https://example.com") is False
+    assert has_sufficient_metadata("PostgreSQL Locks Deep Dive", cleaned) is True
+
+
+async def test_prefix_cache_message_order_preflight_skip_and_replacement_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_messages: list[list[dict[str, str]]] = []
+
+    async def fake_post(messages, client=None):
+        captured_messages.append(messages)
+        return {
+            "context": {"topic": "t", "content_style": "s", "key_points": ["k"]},
+            "comments": [],
+        }
+
+    monkeypatch.setattr("app.services.nebius._post_chat_completion", fake_post)
+    await generate_initial_drafts("Title", "Tech", "Description", comment_language="english")
+    await generate_initial_drafts(
+        "Title", "Tech", "Description", comment_language="hinglish", max_suggestions=3
+    )
+    assert len(captured_messages) == 2
+    assert captured_messages[0][0]["content"] == DEFAULT_SYSTEM_PROMPT
+    assert captured_messages[1][0]["content"] == DEFAULT_SYSTEM_PROMPT
+    assert "Hinglish" in captured_messages[1][1]["content"]
+    assert "at most 3 comments" in captured_messages[1][1]["content"]
+
+    # Minimal upload skips Nebius entirely via pre-flight metadata check
+    now = datetime.now(UTC)
+    async with async_session_factory() as session:
+        ch = Channel(
+            youtube_channel_id="UC_minimal",
+            resolved_name="Shorts",
+            display_name="Shorts",
+            category="",
+            monitoring_started_at=now - timedelta(hours=1),
+            is_active=True,
+        )
+        session.add(ch)
+        await session.flush()
+        minimal_video = Video(
+            youtube_video_id="vid_minimal_preflight",
+            channel_id=ch.id,
+            title="Hi",
+            description="#shorts https://example.com",
+            published_at=now - timedelta(minutes=5),
+            processing_state="eligible",
+        )
+        session.add(minimal_video)
+        await session.commit()
+        minimal_id = minimal_video.id
+
+    mock_gen_skip = AsyncMock()
+    monkeypatch.setattr("app.services.draft_generation.generate_initial_drafts", mock_gen_skip)
+    async with async_session_factory() as session:
+        await generate_drafts_for_video(session, minimal_id)
+        row = (await session.execute(select(Video).where(Video.id == minimal_id))).scalar_one()
+        assert row.processing_state == "insufficient_context"
+    mock_gen_skip.assert_not_awaited()
+
+    # 3 valid drafts out of 5 skips second replacement LLM call
+    _, three_valid_id = await _seed_eligible_video("vid_three_valid")
+    three_valid_response = {
+        "context": {
+            "topic": "Growing herbs on a shaded balcony",
+            "content_style": "Practical guide",
+            "key_points": ["Limited direct sunlight"],
+        },
+        "comments": [
+            {
+                "type": "curious",
+                "text": (
+                    "Which herbs would you start with if the balcony only gets an hour "
+                    "of direct sunlight in the morning?"
+                ),
+                "relevance": 94,
+                "originality": 74,
+                "engagement": 84,
+                "naturalness": 92,
+            },
+            {
+                "type": "insightful",
+                "text": (
+                    "Focusing on shade-tolerant herbs like mint and parsley makes small "
+                    "apartment spaces productive without needing expensive indoor grow lights."
+                ),
+                "relevance": 88,
+                "originality": 80,
+                "engagement": 80,
+                "naturalness": 86,
+            },
+            {
+                "type": "discussion",
+                "text": (
+                    "Has anyone tested reflective white planters on a north-facing "
+                    "balcony to help parsley stay bushy through late summer?"
+                ),
+                "relevance": 82,
+                "originality": 79,
+                "engagement": 90,
+                "naturalness": 88,
+            },
+            {
+                "type": "funny",
+                "text": "Too short",
+                "relevance": 80,
+                "originality": 80,
+                "engagement": 80,
+                "naturalness": 80,
+            },
+        ],
+    }
+    mock_repl_skip = AsyncMock()
+    monkeypatch.setattr(
+        "app.services.draft_generation.generate_initial_drafts",
+        AsyncMock(return_value=three_valid_response),
+    )
+    monkeypatch.setattr(
+        "app.services.draft_generation.request_replacement_drafts", mock_repl_skip
+    )
+    async with async_session_factory() as session:
+        await generate_drafts_for_video(session, three_valid_id)
+        row = (
+            await session.execute(select(Video).where(Video.id == three_valid_id))
+        ).scalar_one()
+        assert row.processing_state == "ready"
+        assert row.replacement_used is False
+    mock_repl_skip.assert_not_awaited()

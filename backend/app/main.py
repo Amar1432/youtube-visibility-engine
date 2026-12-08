@@ -25,6 +25,7 @@ from app.routes.workspace_telegram import settings_router as telegram_settings_r
 from app.routes.workspace_telegram import webhook_router as telegram_pairing_router
 from app.schemas import StatusResponse
 from app.services.app_settings import get_or_create_app_settings
+from app.services.nebius import close_nebius_client
 
 
 class _OAuthAccessFilter(logging.Filter):
@@ -58,6 +59,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         stop_scheduler()
+        await close_nebius_client()
         await engine.dispose()
 
 
