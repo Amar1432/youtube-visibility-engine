@@ -73,7 +73,7 @@ export default function QueuePage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [preview, setPreview] = useState<(PublishPreview & { commentId: number }) | null>(null);
-  const [delaySeconds, setDelaySeconds] = useState(60);
+  const [delaySeconds, setDelaySeconds] = useState("60");
   const [recoveryCommentId, setRecoveryCommentId] = useState<number | null>(null);
   const [recoveryYtId, setRecoveryYtId] = useState("");
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
@@ -157,7 +157,7 @@ export default function QueuePage() {
       const response = await apiFetch<PublishPreview>(
         `/api/comments/${commentId}/publish-preview`,
       );
-      setDelaySeconds(pubSettings?.publish_delay_seconds ?? 60);
+      setDelaySeconds(String(pubSettings?.publish_delay_seconds ?? 60));
       setPreview({ ...response, commentId });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to prepare publish");
@@ -174,7 +174,7 @@ export default function QueuePage() {
       await apiFetch<CommentItem>(`/api/comments/${commentId}/publish`, {
         method: "POST",
         body: JSON.stringify({
-          delay_seconds: delaySeconds,
+          delay_seconds: Number(delaySeconds),
           confirmation: preview.confirmation,
         }),
       });

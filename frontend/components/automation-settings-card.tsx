@@ -28,11 +28,11 @@ export function AutomationSettingsCard({
   const [pollingEnabled, setPollingEnabled] = useState<boolean>(
     initialSettings?.reply_polling_enabled ?? true,
   );
-  const [pollSeconds, setPollSeconds] = useState<number>(
-    initialSettings?.reply_check_interval_seconds ?? 300,
+  const [pollSeconds, setPollSeconds] = useState<string>(
+    String(initialSettings?.reply_check_interval_seconds ?? 300),
   );
-  const [delaySeconds, setDelaySeconds] = useState<number>(
-    initialSettings?.publish_delay_seconds ?? 60,
+  const [delaySeconds, setDelaySeconds] = useState<string>(
+    String(initialSettings?.publish_delay_seconds ?? 60),
   );
   const [autoComment, setAutoComment] = useState<boolean>(
     initialSettings?.auto_reply_enabled ?? false,
@@ -43,8 +43,8 @@ export function AutomationSettingsCard({
   const [commentLanguage, setCommentLanguage] = useState<
     "english" | "hindi" | "hinglish"
   >(initialSettings?.comment_language ?? "english");
-  const [suggestedCount, setSuggestedCount] = useState<number>(
-    initialSettings?.suggested_comment_count ?? 5,
+  const [suggestedCount, setSuggestedCount] = useState<string>(
+    String(initialSettings?.suggested_comment_count ?? 5),
   );
   const [promptText, setPromptText] = useState<string>(
     initialSettings?.custom_generation_prompt ??
@@ -58,12 +58,12 @@ export function AutomationSettingsCard({
   function syncFromResponse(res: PublishingSettings) {
     setSettings(res);
     setPollingEnabled(res.reply_polling_enabled);
-    setPollSeconds(res.reply_check_interval_seconds);
-    setDelaySeconds(res.publish_delay_seconds);
+    setPollSeconds(String(res.reply_check_interval_seconds));
+    setDelaySeconds(String(res.publish_delay_seconds));
     setAutoComment(Boolean(res.auto_reply_enabled));
     setAutoLike(Boolean(res.auto_like_enabled));
     setCommentLanguage(res.comment_language);
-    setSuggestedCount(res.suggested_comment_count ?? 5);
+    setSuggestedCount(String(res.suggested_comment_count ?? 5));
     setPromptText(
       res.custom_generation_prompt ?? res.default_generation_prompt ?? "",
     );
@@ -87,6 +87,13 @@ export function AutomationSettingsCard({
   }, [initialSettings]);
 
   async function handleSave() {
+    const validInteger = (value: string, min: number, max: number) =>
+      /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
+    if (!validInteger(suggestedCount, 1, 5) || !validInteger(pollSeconds, 60, 86400) || !validInteger(delaySeconds, 30, 300)) {
+      setError("Enter whole numbers within the ranges shown for suggested comments, polling interval, and publish delay.");
+      setSavedMsg(null);
+      return;
+    }
     setBusy(true);
     setError(null);
     setSavedMsg(null);
@@ -100,15 +107,12 @@ export function AutomationSettingsCard({
         method: "PATCH",
         body: JSON.stringify({
           reply_polling_enabled: pollingEnabled,
-          reply_check_interval_seconds: Math.max(
-            60,
-            Math.min(86400, pollSeconds),
-          ),
-          publish_delay_seconds: Math.max(30, Math.min(300, delaySeconds)),
+          reply_check_interval_seconds: Number(pollSeconds),
+          publish_delay_seconds: Number(delaySeconds),
           auto_reply_enabled: autoComment,
           auto_like_enabled: autoLike,
           comment_language: commentLanguage,
-          suggested_comment_count: Math.max(1, Math.min(5, suggestedCount)),
+          suggested_comment_count: Number(suggestedCount),
           custom_generation_prompt: customPromptPayload,
         }),
       });
@@ -216,16 +220,10 @@ export function AutomationSettingsCard({
           </Label>
           <Input
             id="suggested-comment-count"
-            type="number"
-            min={1}
-            max={5}
+            type="text"
+            inputMode="numeric"
             value={suggestedCount}
-            onChange={(e) => {
-              const parsed = Number(e.target.value);
-              setSuggestedCount(
-                Number.isFinite(parsed) ? Math.max(1, Math.min(5, parsed)) : 5,
-              );
-            }}
+            onChange={(e) => setSuggestedCount(e.target.value)}
           />
           <p className="mt-1 text-xs text-muted">
             Max suggestions generated per video (max 5).
@@ -239,12 +237,11 @@ export function AutomationSettingsCard({
           <div className="relative">
             <Input
               id="reply-poll-interval"
-              type="number"
-              min={60}
-              max={86400}
+              type="text"
+              inputMode="numeric"
               disabled={!pollingEnabled}
               value={pollSeconds}
-              onChange={(e) => setPollSeconds(Number(e.target.value) || 300)}
+              onChange={(e) => setPollSeconds(e.target.value)}
               className="pr-7"
             />
             <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
@@ -265,11 +262,10 @@ export function AutomationSettingsCard({
           <div className="relative">
             <Input
               id="publish-delay"
-              type="number"
-              min={30}
-              max={300}
+              type="text"
+              inputMode="numeric"
               value={delaySeconds}
-              onChange={(e) => setDelaySeconds(Number(e.target.value) || 60)}
+              onChange={(e) => setDelaySeconds(e.target.value)}
               className="pr-7"
             />
             <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">

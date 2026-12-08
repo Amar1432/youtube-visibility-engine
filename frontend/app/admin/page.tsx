@@ -128,6 +128,16 @@ export default function AdminPage() {
 
   async function saveGlobalLimits(event: FormEvent) {
     event.preventDefault();
+    const values: Array<[string, number]> = [
+      [maxAccounts, 100000], [maxChannels, 100000], [defaultFollowLimit, 10000],
+      [defaultGenLimit, 100000], [globalGenLimit, 1000000],
+      [defaultPublishLimit, 10000], [globalPublishLimit, 1000000],
+    ];
+    if (values.some(([value, max]) => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > max)) {
+      setError("Enter whole numbers within the allowed ranges for all limits.");
+      setNotice("");
+      return;
+    }
     setSavingLimits(true);
     setError("");
     setNotice("");
@@ -379,9 +389,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-follow-limit"
-                        type="number"
-                        min={1}
-                        max={10000}
+                        type="text"
+                        inputMode="numeric"
                         value={defaultFollowLimit}
                         onChange={(e) => setDefaultFollowLimit(e.target.value)}
                         disabled={savingLimits}
@@ -395,9 +404,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-ws-gen-limit"
-                        type="number"
-                        min={1}
-                        max={100000}
+                        type="text"
+                        inputMode="numeric"
                         value={defaultGenLimit}
                         onChange={(e) => setDefaultGenLimit(e.target.value)}
                         disabled={savingLimits}
@@ -411,9 +419,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-ws-pub-limit"
-                        type="number"
-                        min={1}
-                        max={10000}
+                        type="text"
+                        inputMode="numeric"
                         value={defaultPublishLimit}
                         onChange={(e) => setDefaultPublishLimit(e.target.value)}
                         disabled={savingLimits}
@@ -435,9 +442,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-max-accounts"
-                        type="number"
-                        min={1}
-                        max={100000}
+                        type="text"
+                        inputMode="numeric"
                         value={maxAccounts}
                         onChange={(e) => setMaxAccounts(e.target.value)}
                         disabled={savingLimits}
@@ -451,9 +457,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-max-channels"
-                        type="number"
-                        min={1}
-                        max={100000}
+                        type="text"
+                        inputMode="numeric"
                         value={maxChannels}
                         onChange={(e) => setMaxChannels(e.target.value)}
                         disabled={savingLimits}
@@ -467,9 +472,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-gen-cap"
-                        type="number"
-                        min={1}
-                        max={1000000}
+                        type="text"
+                        inputMode="numeric"
                         value={globalGenLimit}
                         onChange={(e) => setGlobalGenLimit(e.target.value)}
                         disabled={savingLimits}
@@ -483,9 +487,8 @@ export default function AdminPage() {
                       </Label>
                       <Input
                         id="global-pub-cap"
-                        type="number"
-                        min={1}
-                        max={1000000}
+                        type="text"
+                        inputMode="numeric"
                         value={globalPublishLimit}
                         onChange={(e) => setGlobalPublishLimit(e.target.value)}
                         disabled={savingLimits}

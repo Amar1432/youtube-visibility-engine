@@ -38,7 +38,7 @@ interface QueueVideoCardProps {
   editingId: number | null;
   editText: string;
   preview: (PublishPreview & { commentId: number }) | null;
-  delaySeconds: number;
+  delaySeconds: string;
   recoveryCommentId: number | null;
   recoveryYtId: string;
   customText: string;
@@ -53,7 +53,7 @@ interface QueueVideoCardProps {
   onSaveEdit: (commentId: number) => void;
   onCancelEdit: () => void;
   onPreviewPublish: (commentId: number) => void;
-  onDelayChange: (value: number) => void;
+  onDelayChange: (value: string) => void;
   onConfirmPublish: (commentId: number) => void;
   onCancelPreview: () => void;
   onStartRecover: (commentId: number) => void;
@@ -522,20 +522,20 @@ export function QueueVideoCard({
                         </Label>
                         <Input
                           id={`publish-delay-${c.id}`}
-                          type="number"
-                          min={30}
-                          max={300}
+                          type="text"
+                          inputMode="numeric"
                           value={delaySeconds}
-                          onChange={(e) => onDelayChange(Number(e.target.value))}
+                          onChange={(e) => onDelayChange(e.target.value)}
                           className="w-24"
                         />
                         <Button
                           size="sm"
                           disabled={
                             isBusy ||
-                            !Number.isInteger(delaySeconds) ||
-                            delaySeconds < 30 ||
-                            delaySeconds > 300
+                            !/^\d+$/.test(delaySeconds) ||
+                            !Number.isSafeInteger(Number(delaySeconds)) ||
+                            Number(delaySeconds) < 30 ||
+                            Number(delaySeconds) > 300
                           }
                           onClick={() => onConfirmPublish(c.id)}
                         >

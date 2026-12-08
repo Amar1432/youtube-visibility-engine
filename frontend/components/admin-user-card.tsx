@@ -15,12 +15,12 @@ interface AdminUserCardProps {
   onError: (message: string) => void;
 }
 
-function parseOptionalLimit(value: string): number | null {
+function parseOptionalLimit(value: string, max: number): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
   const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    throw new Error("Limit overrides must be whole numbers of at least 1.");
+  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) {
+    throw new Error("Limit overrides must be whole numbers within the allowed range.");
   }
   return parsed;
 }
@@ -127,9 +127,9 @@ export function AdminUserCard({
         {
           method: "PATCH",
           body: JSON.stringify({
-            follow_limit: parseOptionalLimit(followInput),
-            daily_generation_limit: parseOptionalLimit(genInput),
-            daily_publish_limit: parseOptionalLimit(pubInput),
+            follow_limit: parseOptionalLimit(followInput, 10000),
+            daily_generation_limit: parseOptionalLimit(genInput, 100000),
+            daily_publish_limit: parseOptionalLimit(pubInput, 10000),
           }),
         },
       );
@@ -279,9 +279,8 @@ export function AdminUserCard({
                       <Label htmlFor={`follow-limit-${item.id}`}>Follow limit</Label>
                       <Input
                         id={`follow-limit-${item.id}`}
-                        type="number"
-                        min={1}
-                        max={10000}
+                        type="text"
+                        inputMode="numeric"
                         placeholder={`Default (${defaults.workspace_follow_limit})`}
                         value={followInput}
                         onChange={(e) => setFollowInput(e.target.value)}
@@ -293,9 +292,8 @@ export function AdminUserCard({
                       <Label htmlFor={`gen-limit-${item.id}`}>Daily generation limit</Label>
                       <Input
                         id={`gen-limit-${item.id}`}
-                        type="number"
-                        min={1}
-                        max={100000}
+                        type="text"
+                        inputMode="numeric"
                         placeholder={`Default (${defaults.workspace_daily_generation_limit})`}
                         value={genInput}
                         onChange={(e) => setGenInput(e.target.value)}
@@ -307,9 +305,8 @@ export function AdminUserCard({
                       <Label htmlFor={`pub-limit-${item.id}`}>Daily publish limit</Label>
                       <Input
                         id={`pub-limit-${item.id}`}
-                        type="number"
-                        min={1}
-                        max={10000}
+                        type="text"
+                        inputMode="numeric"
                         placeholder={`Default (${defaults.daily_publish_limit})`}
                         value={pubInput}
                         onChange={(e) => setPubInput(e.target.value)}
