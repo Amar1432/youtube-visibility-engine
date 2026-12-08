@@ -4,7 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronsUpDown, Play, Search } from "lucide-react";
 import { QueueVideoCard, type PublishPreview } from "@/components/queue-video-card";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
-import { apiFetch, CommentGroup, CommentItem, PublishingSettings } from "@/lib/api";
+import {
+  apiFetch,
+  CommentGroup,
+  CommentItem,
+  CommentReplyItem,
+  PublishingSettings,
+} from "@/lib/api";
 
 type StateFilter =
   | "all"
@@ -203,6 +209,20 @@ export default function QueuePage() {
     } finally {
       setBusyId(null);
     }
+  }
+
+  function handleReplyPosted(commentId: number, reply: CommentReplyItem) {
+    setGroups((prev) =>
+      prev.map((group) => ({
+        ...group,
+        comments: group.comments.map((c) => {
+          if (c.id !== commentId) return c;
+          const existing = c.replies ?? [];
+          if (existing.some((r) => r.id === reply.id)) return c;
+          return { ...c, replies: [...existing, reply] };
+        }),
+      })),
+    );
   }
 
   const allChannelBuckets = useMemo<ChannelBucket[]>(() => {
@@ -477,6 +497,8 @@ export default function QueuePage() {
                               }))
                             }
                             canPublish={canPublish}
+                            postingChannelId={pubSettings?.posting_channel_id}
+                            postingChannelName={pubSettings?.posting_channel_name}
                             busyId={busyId}
                             editingId={editingId}
                             editText={editText}
@@ -507,6 +529,7 @@ export default function QueuePage() {
                             onStartRecover={(commentId) => setRecoveryCommentId(commentId)}
                             onRecoveryYtIdChange={setRecoveryYtId}
                             onRecover={handleRecover}
+                            onReplyPosted={handleReplyPosted}
                           />
                         ))}
                       </div>

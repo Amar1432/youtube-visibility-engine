@@ -1,15 +1,118 @@
 import secrets
-from typing import Annotated
+from typing import Annotated, Any
 
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_db
 from app.models import User, Workspace
-from app.security import decode_access_token
+from app.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_access_token,
+    decode_refresh_token,
+    generate_csrf_token,
+)
+
+
+def set_session_cookies(response: Response, user: User) -> tuple[str, str, int]:
+    """Mint access, refresh, and CSRF tokens and attach session cookies to the response."""
+    settings = get_settings()
+    access_max_age = settings.jwt_expire_minutes * 60
+    refresh_max_age = settings.jwt_refresh_expire_days * 86400
+    display_name = user.username or user.email or ""
+    access_token = create_access_token(
+        user_id=user.id, username=display_name, session_version=user.session_version
+    )
+    refresh_token = create_refresh_token(
+        user_id=user.id, username=display_name, session_version=user.session_version
+    )
+    csrf_token = generate_csrf_token()
+
+    response.set_cookie(
+        key=settings.access_cookie_name,
+        value=access_token,
+        httponly=True,
+        secure=settings.is_cookie_secure,
+        samesite="lax",
+        path="/",
+        max_age=access_max_age,
+    )
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=refresh_token,
+        httponly=True,
+        secure=settings.is_cookie_secure,
+        samesite="lax",
+        path="/api/auth",
+        max_age=refresh_max_age,
+    )
+    response.set_cookie(
+        key=settings.csrf_cookie_name,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.is_cookie_secure,
+        samesite="lax",
+        path="/",
+        max_age=refresh_max_age,
+    )
+    return display_name, csrf_token, access_max_age
+
+
+def clear_session_cookies(response: Response) -> None:
+    """Delete access, refresh, and CSRF session cookies from the response."""
+    settings = get_settings()
+    response.delete_cookie(
+        key=settings.access_cookie_name,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.is_cookie_secure,
+    )
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
+        path="/api/auth",
+        httponly=True,
+        samesite="lax",
+        secure=settings.is_cookie_secure,
+    )
+    response.delete_cookie(
+        key=settings.csrf_cookie_name,
+        path="/",
+        httponly=False,
+        samesite="lax",
+        secure=settings.is_cookie_secure,
+    )
+
+
+async def resolve_active_user_from_token(
+    token: str,
+    db: AsyncSession,
+    *,
+    kind: str = "access",
+) -> tuple[User, dict[str, Any]]:
+    """Validate a session JWT of the given kind and verify the active user and session version."""
+    decoder = decode_refresh_token if kind == "refresh" else decode_access_token
+    try:
+        payload = decoder(token)
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, ValueError, KeyError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session",
+        ) from exc
+
+    result = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
+    user = result.scalar_one_or_none()
+    if user is None or user.session_version != payload.get("session_version", 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session",
+        )
+    return user, payload
 
 
 async def get_authenticated_user(
@@ -25,22 +128,8 @@ async def get_authenticated_user(
             detail="Not authenticated",
         )
 
-    try:
-        payload = decode_access_token(token)
-        user_id = int(payload["sub"])
-    except (jwt.PyJWTError, ValueError, KeyError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired session",
-        ) from exc
-
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
-    user = result.scalar_one_or_none()
-    if user is None or user.session_version != payload.get("session_version", 0):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired session",
-        )
+    user, payload = await resolve_active_user_from_token(token, db, kind="access")
+    request.state.access_token_exp = int(payload["exp"])
     return user
 
 

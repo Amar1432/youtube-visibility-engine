@@ -164,23 +164,18 @@ async def fetch_video_metadata(
     )
 
 
-async def post_top_level_comment(
+async def _post_youtube_request(
+    endpoint: str,
     access_token: str,
-    youtube_video_id: str,
-    text: str,
+    body: dict,
+    *,
     client: httpx.AsyncClient | None = None,
-) -> str:
-    """Publish a top-level comment via commentThreads.insert and return its YouTube comment ID."""
+) -> dict:
+    """Execute a YouTube comment write POST request and normalize API error states."""
     settings = get_settings()
-    url = f"{settings.youtube_api_base_url.rstrip('/')}/commentThreads"
+    url = f"{settings.youtube_api_base_url.rstrip('/')}/{endpoint.lstrip('/')}"
     headers = {"Authorization": f"Bearer {access_token}"}
     params = {"part": "snippet"}
-    body = {
-        "snippet": {
-            "videoId": youtube_video_id,
-            "topLevelComment": {"snippet": {"textOriginal": text}},
-        }
-    }
 
     try:
         if client is not None:
@@ -209,13 +204,40 @@ async def post_top_level_comment(
             raise YouTubePublishError("quota_exceeded", "YouTube API quota exhausted")
         raise YouTubePublishError("forbidden", "YouTube rejected comment publish (403)")
 
+    if response.status_code == 404:
+        raise YouTubePublishError("not_found", "Comment thread was not found on YouTube")
+
     if response.status_code >= 400:
         raise YouTubePublishError(
             "bad_request", f"YouTube rejected comment publish: HTTP {response.status_code}"
         )
 
     try:
-        comment_id = response.json()["snippet"]["topLevelComment"]["id"]
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("Invalid JSON object")
+        return data
+    except (ValueError, TypeError) as exc:
+        raise YouTubeUncertainError("YouTube returned an unreadable response") from exc
+
+
+async def post_top_level_comment(
+    access_token: str,
+    youtube_video_id: str,
+    text: str,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Publish a top-level comment via commentThreads.insert and return its YouTube comment ID."""
+    body = {
+        "snippet": {
+            "videoId": youtube_video_id,
+            "topLevelComment": {"snippet": {"textOriginal": text}},
+        }
+    }
+    data = await _post_youtube_request("commentThreads", access_token, body, client=client)
+
+    try:
+        comment_id = data["snippet"]["topLevelComment"]["id"]
         if not isinstance(comment_id, str) or not 0 < len(comment_id) <= 128:
             raise ValueError("Invalid comment ID")
     except (ValueError, KeyError, TypeError) as exc:
@@ -250,6 +272,26 @@ def _parse_reply_item(item: dict) -> CommentReplyInfo | None:
         text=text,
         published_at=_parse_iso_datetime(snippet.get("publishedAt")),
     )
+
+
+async def post_comment_reply(
+    access_token: str,
+    parent_youtube_comment_id: str,
+    text: str,
+    client: httpx.AsyncClient | None = None,
+) -> CommentReplyInfo:
+    """Publish a reply under an existing YouTube comment thread via comments.insert."""
+    body = {
+        "snippet": {
+            "parentId": parent_youtube_comment_id,
+            "textOriginal": text,
+        }
+    }
+    data = await _post_youtube_request("comments", access_token, body, client=client)
+    parsed = _parse_reply_item(data)
+    if parsed is None or len(parsed.youtube_reply_id) > 128:
+        raise YouTubeUncertainError("YouTube response missing a valid reply ID")
+    return parsed
 
 
 async def fetch_comment_replies(

@@ -41,7 +41,7 @@ export default function WelcomePage() {
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <BrandLogo href="/welcome" size={28} />
+          <BrandLogo href="/welcome" variant="banner" size={28} />
 
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="Main navigation">
             <a

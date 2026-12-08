@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, func, inspect, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +24,7 @@ from app.schemas import (
     CheckRepliesResponse,
     CommentEditRequest,
     CommentGroupResponse,
+    CommentReplyCreateRequest,
     CommentReplyResponse,
     CommentReportItem,
     CommentReportResponse,
@@ -37,6 +39,7 @@ from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import check_draft_text, validate_candidate
 from app.services.limits import get_workspace_limits
 from app.services.nebius import NebiusError, request_replacement_drafts
+from app.services.oauth import OAuthError, get_valid_access_token
 from app.services.publishing import (
     active_source,
     close_published_alternatives,
@@ -58,6 +61,11 @@ from app.services.workspace_videos import (
     next_kolkata_midnight,
     record_generation_attempt,
     select_video_rows,
+)
+from app.services.youtube import (
+    YouTubePublishError,
+    YouTubeUncertainError,
+    post_comment_reply,
 )
 
 router = APIRouter(prefix="/comments", tags=["comments"])
@@ -272,12 +280,123 @@ async def comment_report(
             approved_at=c.approved_at,
             posted_at=c.posted_at,
             youtube_comment_id=c.youtube_comment_id,
+            posting_channel_id=c.posting_channel_id,
             last_error=c.last_error,
             replies=[_to_reply_response(r) for r in c.replies],
         )
         for c, label in rows
     ]
     return CommentReportResponse(summary=summary, items=items)
+
+
+_PUBLISH_ERROR_STATUS: dict[str, int] = {
+    "auth_expired": status.HTTP_401_UNAUTHORIZED,
+    "disabled_comments": status.HTTP_409_CONFLICT,
+    "not_found": status.HTTP_404_NOT_FOUND,
+    "quota_exceeded": status.HTTP_429_TOO_MANY_REQUESTS,
+}
+
+
+@router.post(
+    "/{comment_id}/replies",
+    response_model=CommentReplyResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def reply_to_comment_thread(
+    comment_id: int,
+    payload: CommentReplyCreateRequest,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentReplyResponse:
+    """Publish a reply under one of this workspace's posted YouTube comment threads."""
+    clean_text = payload.text.strip()
+    if not clean_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Reply text cannot be empty",
+        )
+
+    await lock_publish_scope(db, workspace_id)
+    comment = await _get_owned_comment(db, comment_id, workspace_id)
+    if comment.state != "posted" or not comment.youtube_comment_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Replies can only be posted on published comments with a YouTube ID",
+        )
+
+    account_query = select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+    account = await db.scalar(account_query)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Connect a YouTube publishing account in Settings first",
+        )
+    await lock_posting_identity(db, account.posting_channel_id)
+    account = await db.scalar(
+        account_query.with_for_update().execution_options(populate_existing=True)
+    )
+    if account is None or not account.publishing_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enable YouTube publishing in Settings first",
+        )
+
+    parent_comment_id = comment.youtube_comment_id
+    fallback_author_name = account.posting_channel_name
+    fallback_author_channel_id = account.posting_channel_id
+
+    try:
+        access_token = await get_valid_access_token(
+            db, account, workspace_id=workspace_id, commit=False
+        )
+    except OAuthError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    # Persist any refreshed OAuth token and release row locks before calling YouTube.
+    await db.commit()
+
+    try:
+        reply_info = await post_comment_reply(
+            access_token=access_token,
+            parent_youtube_comment_id=parent_comment_id,
+            text=clean_text,
+        )
+    except YouTubeUncertainError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"{exc}. Refresh replies before retrying to avoid duplicate posts.",
+        ) from exc
+    except YouTubePublishError as exc:
+        raise HTTPException(
+            status_code=_PUBLISH_ERROR_STATUS.get(exc.category, status.HTTP_400_BAD_REQUEST),
+            detail=str(exc),
+        ) from exc
+
+    published_at = reply_info.published_at or datetime.now(UTC)
+    author_display_name = reply_info.author_display_name or fallback_author_name
+    author_channel_id = reply_info.author_channel_id or fallback_author_channel_id
+    saved = await db.scalar(
+        insert(CommentReply)
+        .values(
+            comment_id=comment_id,
+            youtube_reply_id=reply_info.youtube_reply_id,
+            author_display_name=author_display_name,
+            author_channel_id=author_channel_id,
+            text=reply_info.text or clean_text,
+            published_at=published_at,
+        )
+        .on_conflict_do_nothing(index_elements=[CommentReply.youtube_reply_id])
+        .returning(CommentReply)
+    )
+    if saved is None:
+        saved = await db.scalar(
+            select(CommentReply).where(
+                CommentReply.youtube_reply_id == reply_info.youtube_reply_id
+            )
+        )
+    await db.commit()
+    return _to_reply_response(saved)
 
 
 @router.post("/check-replies", response_model=CheckRepliesResponse)

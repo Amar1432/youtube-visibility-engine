@@ -8,14 +8,21 @@ import {
   Download,
   ExternalLink,
   MessageSquare,
-  MessageSquareReply,
   MonitorPlay,
   RefreshCw,
   Search,
   Shield,
   XCircle,
 } from "lucide-react";
-import { apiFetch, Channel, CommentReportItem, CommentReportResponse } from "@/lib/api";
+import {
+  apiFetch,
+  Channel,
+  CommentReplyItem,
+  CommentReportItem,
+  CommentReportResponse,
+  PublishingSettings,
+} from "@/lib/api";
+import { CommentReplyThread } from "@/components/comment-reply-thread";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
@@ -185,6 +192,7 @@ export default function ReportsPage() {
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [report, setReport] = useState<CommentReportResponse | null>(null);
+  const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkingReplies, setCheckingReplies] = useState(false);
   const [replyCheckMsg, setReplyCheckMsg] = useState<string | null>(null);
@@ -194,7 +202,25 @@ export default function ReportsPage() {
     apiFetch<Channel[]>("/api/channels")
       .then(setChannels)
       .catch(() => {});
+    apiFetch<PublishingSettings>("/api/settings")
+      .then(setPubSettings)
+      .catch(() => {});
   }, []);
+
+  function handleReplyPosted(commentId: number, reply: CommentReplyItem) {
+    setReport((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: prev.items.map((item) => {
+          if (item.id !== commentId) return item;
+          const existing = item.replies ?? [];
+          if (existing.some((r) => r.id === reply.id)) return item;
+          return { ...item, replies: [...existing, reply] };
+        }),
+      };
+    });
+  }
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -688,38 +714,21 @@ export default function ReportsPage() {
                       </p>
                     )}
 
-                    {item.replies && item.replies.length > 0 && (
-                      <div className="space-y-2 rounded-lg border border-border bg-surface-muted/40 p-3">
-                        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
-                          <MessageSquareReply className="h-3.5 w-3.5" />
-                          Replies ({item.replies.length})
-                        </p>
-                        {item.replies.map((reply) => (
-                          <div
-                            key={reply.id}
-                            className="space-y-0.5 border-l-2 border-emerald-500/50 pl-3 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center gap-2 text-muted">
-                              <span className="font-medium text-foreground">
-                                {reply.author_display_name}
-                              </span>
-                              {reply.published_at && (
-                                <span>{formatKolkataDateTime(reply.published_at)}</span>
-                              )}
-                              <a
-                                href={`https://www.youtube.com/watch?v=${item.youtube_video_id}&lc=${reply.youtube_reply_id}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="underline underline-offset-2"
-                              >
-                                View on YouTube
-                              </a>
-                            </div>
-                            <p className="text-[13px] text-foreground">{reply.text}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <CommentReplyThread
+                      commentId={item.id}
+                      youtubeVideoId={item.youtube_video_id}
+                      youtubeCommentId={item.youtube_comment_id}
+                      commentState={item.state}
+                      replies={item.replies}
+                      postingChannelId={
+                        item.posting_channel_id ?? pubSettings?.posting_channel_id
+                      }
+                      postingChannelName={pubSettings?.posting_channel_name}
+                      canReply={Boolean(
+                        pubSettings?.connected && pubSettings?.publishing_enabled,
+                      )}
+                      onReplyPosted={(reply) => handleReplyPosted(item.id, reply)}
+                    />
                   </article>
                 );
               })}

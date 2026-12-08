@@ -13,7 +13,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_authenticated_user, require_admin_write, require_csrf
+from app.auth import (
+    clear_session_cookies,
+    get_authenticated_user,
+    require_admin_write,
+    require_csrf,
+)
 from app.config import Settings, get_settings
 from app.db import async_session_factory, get_db
 from app.models import AccountLink, User, Workspace
@@ -283,19 +288,5 @@ async def close_authenticated_account(
         raise HTTPException(403, "Invalid password")
 
     await close_account(db, user.id)
-    settings = get_settings()
-    response.delete_cookie(
-        key=settings.access_cookie_name,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=settings.is_cookie_secure,
-    )
-    response.delete_cookie(
-        key=settings.csrf_cookie_name,
-        path="/",
-        httponly=False,
-        samesite="lax",
-        secure=settings.is_cookie_secure,
-    )
+    clear_session_cookies(response)
     return StatusResponse(status="closed")

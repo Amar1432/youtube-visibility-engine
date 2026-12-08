@@ -17,10 +17,12 @@ class Settings(BaseSettings):
     database_url: str
     jwt_secret: str
     jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 15
+    jwt_expire_minutes: int = Field(default=240, ge=1)
+    jwt_refresh_expire_days: int = Field(default=30, ge=1)
 
     cookie_secure: bool | None = None
     access_cookie_name: str = "yve_access_token"
+    refresh_cookie_name: str = "yve_refresh_token"
     csrf_cookie_name: str = "yve_csrf_token"
 
     db_pool_size: int = 5

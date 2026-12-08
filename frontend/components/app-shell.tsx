@@ -18,7 +18,14 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { apiFetch, User } from "@/lib/api";
+import {
+  apiFetch,
+  getSessionRenewalAtMs,
+  refreshSession,
+  SESSION_EXPIRED_EVENT,
+  SESSION_UPDATED_EVENT,
+  User,
+} from "@/lib/api";
 import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui";
 import { AccountFrame } from "@/components/account-frame";
@@ -90,6 +97,56 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
     };
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    let timerId: number | null = null;
+
+    function clearTimer() {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    }
+
+    function checkAndSchedule() {
+      clearTimer();
+      const renewAt = getSessionRenewalAtMs();
+      if (renewAt === null) return;
+      const delay = renewAt - Date.now();
+      if (delay <= 0) {
+        void refreshSession();
+        return;
+      }
+      // Step in at most 1-hour increments to avoid 32-bit setTimeout overflow on long sessions.
+      timerId = window.setTimeout(checkAndSchedule, Math.min(delay, 60 * 60 * 1000));
+    }
+
+    function handleFocusOrVisibility() {
+      if (document.visibilityState === "visible") {
+        checkAndSchedule();
+      }
+    }
+
+    function handleSessionExpired() {
+      clearTimer();
+      setUser(null);
+    }
+
+    checkAndSchedule();
+    window.addEventListener(SESSION_UPDATED_EVENT, checkAndSchedule);
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    window.addEventListener("focus", handleFocusOrVisibility);
+    document.addEventListener("visibilitychange", handleFocusOrVisibility);
+
+    return () => {
+      clearTimer();
+      window.removeEventListener(SESSION_UPDATED_EVENT, checkAndSchedule);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+      window.removeEventListener("focus", handleFocusOrVisibility);
+      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
+    };
+  }, [user]);
+
   async function handleLogout() {
     try {
       await apiFetch("/api/auth/logout", { method: "POST" });
@@ -158,7 +215,12 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-4">
         <div className="flex items-center justify-between px-1">
-          <BrandLogo href="/" size={26} onClick={() => setMobileOpen(false)} />
+          <BrandLogo
+            href="/"
+            variant="banner"
+            size={26}
+            onClick={() => setMobileOpen(false)}
+          />
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
@@ -227,7 +289,7 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
-        <BrandLogo href="/" size={24} />
+        <BrandLogo href="/" variant="banner" size={24} />
         <button
           type="button"
           onClick={() => setMobileOpen(true)}

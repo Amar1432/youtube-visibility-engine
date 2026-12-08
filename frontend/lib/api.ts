@@ -227,6 +227,7 @@ export interface CommentReportItem {
   approved_at: string | null;
   posted_at: string | null;
   youtube_comment_id: string | null;
+  posting_channel_id?: string | null;
   last_error: string | null;
   replies?: CommentReplyItem[];
 }
@@ -237,6 +238,59 @@ export interface CommentReportResponse {
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+const NON_REFRESHABLE_AUTH_PREFIXES = [
+  "/api/auth/login",
+  "/api/auth/refresh",
+  "/api/auth/logout",
+  "/api/auth/register",
+  "/api/auth/password/",
+  "/api/auth/close",
+  "/api/auth/notices",
+];
+
+export const SESSION_UPDATED_EVENT = "yve:session-updated";
+export const SESSION_EXPIRED_EVENT = "yve:session-expired";
+
+let sessionExpiresAtMs: number | null = null;
+let sessionLifetimeMs: number | null = null;
+let inFlightRefresh: Promise<boolean> | null = null;
+
+function dispatchSessionEvent(name: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(name));
+  }
+}
+
+function recordSessionExpiry(expiresInSeconds: number | null, isFullLifetime = false): void {
+  if (
+    typeof expiresInSeconds !== "number" ||
+    !Number.isFinite(expiresInSeconds) ||
+    expiresInSeconds <= 0
+  ) {
+    return;
+  }
+  const ms = expiresInSeconds * 1000;
+  sessionExpiresAtMs = Date.now() + ms;
+  if (isFullLifetime || sessionLifetimeMs === null) {
+    sessionLifetimeMs = ms;
+  }
+  dispatchSessionEvent(SESSION_UPDATED_EVENT);
+}
+
+function clearTrackedSession({ notifyExpired = false }: { notifyExpired?: boolean } = {}): void {
+  sessionExpiresAtMs = null;
+  sessionLifetimeMs = null;
+  if (notifyExpired) {
+    dispatchSessionEvent(SESSION_EXPIRED_EVENT);
+  }
+}
+
+export function getSessionRenewalAtMs(): number | null {
+  if (sessionExpiresAtMs === null) return null;
+  const baseMs = sessionLifetimeMs ?? Math.max(0, sessionExpiresAtMs - Date.now());
+  const leadMs = Math.min(15 * 60_000, Math.max(5_000, Math.floor(baseMs * 0.25)));
+  return sessionExpiresAtMs - leadMs;
+}
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -246,7 +300,51 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+function shouldAutoRefresh(path: string): boolean {
+  return !NON_REFRESHABLE_AUTH_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export async function refreshSession(): Promise<boolean> {
+  if (inFlightRefresh) return inFlightRefresh;
+
+  const csrf = getCookie("yve_csrf_token");
+  if (!csrf) return false;
+
+  inFlightRefresh = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        credentials: "include",
+      });
+      if (res.ok) {
+        try {
+          const data = (await res.json()) as { expires_in?: number };
+          recordSessionExpiry(data?.expires_in ?? null, true);
+        } catch {
+          // ignore body parse failure; cookies were still rotated
+        }
+        return true;
+      }
+      if (res.status === 401 || res.status === 403) {
+        clearTrackedSession({ notifyExpired: true });
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+
+  return inFlightRefresh;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  _retried = false,
+): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -265,6 +363,13 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers,
     credentials: "include",
   });
+
+  if (response.status === 401 && !_retried && shouldAutoRefresh(path)) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return apiFetch<T>(path, init, true);
+    }
+  }
 
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
@@ -291,5 +396,18 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(response.status, detail);
   }
 
-  return response.json() as Promise<T>;
+  if (path.startsWith("/api/auth/me")) {
+    const expiresHeader = response.headers.get("X-Session-Expires-In");
+    if (expiresHeader !== null) {
+      recordSessionExpiry(Number(expiresHeader));
+    }
+  } else if (path.startsWith("/api/auth/logout") || path.startsWith("/api/auth/close")) {
+    clearTrackedSession();
+  }
+
+  const data = (await response.json()) as T & { expires_in?: number };
+  if (path.startsWith("/api/auth/login") && typeof data?.expires_in === "number") {
+    recordSessionExpiry(data.expires_in, true);
+  }
+  return data;
 }

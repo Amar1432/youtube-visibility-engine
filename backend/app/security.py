@@ -38,31 +38,31 @@ async def verify_account_password(password: str, password_hash: str | None) -> b
     return await run_sync(verify_password, password, password_hash, limiter=_PASSWORD_LIMITER)
 
 
-def create_access_token(
+def _create_token(
     user_id: int,
     username: str,
-    expires_delta: timedelta | None = None,
     *,
+    kind: str,
+    expires_delta: timedelta,
     session_version: int = 0,
 ) -> str:
-    """Create a short-lived signed JWT access token."""
+    """Create a signed JWT token with an explicit type and expiry window."""
     settings = get_settings()
     now = datetime.now(UTC)
-    expire = now + (expires_delta or timedelta(minutes=settings.jwt_expire_minutes))
     payload = {
         "sub": str(user_id),
         "username": username,
         "session_version": session_version,
         "jti": secrets.token_urlsafe(24),
-        "type": "access",
+        "type": kind,
         "iat": now,
-        "exp": expire,
+        "exp": now + expires_delta,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> dict[str, Any]:
-    """Decode and validate a JWT access token."""
+def _decode_token(token: str, *, expected_kind: str) -> dict[str, Any]:
+    """Decode and validate a signed JWT against its expected token type."""
     settings = get_settings()
     payload = jwt.decode(
         token,
@@ -70,9 +70,55 @@ def decode_access_token(token: str) -> dict[str, Any]:
         algorithms=[settings.jwt_algorithm],
         options={"require": ["sub", "exp", "iat", "type"]},
     )
-    if payload.get("type") != "access":
+    if payload.get("type") != expected_kind:
         raise jwt.InvalidTokenError("Unexpected token type")
     return payload
+
+
+def create_access_token(
+    user_id: int,
+    username: str,
+    expires_delta: timedelta | None = None,
+    *,
+    session_version: int = 0,
+) -> str:
+    """Create a signed JWT access token."""
+    settings = get_settings()
+    return _create_token(
+        user_id,
+        username,
+        kind="access",
+        expires_delta=expires_delta or timedelta(minutes=settings.jwt_expire_minutes),
+        session_version=session_version,
+    )
+
+
+def create_refresh_token(
+    user_id: int,
+    username: str,
+    expires_delta: timedelta | None = None,
+    *,
+    session_version: int = 0,
+) -> str:
+    """Create a longer-lived signed JWT refresh token for sliding session renewal."""
+    settings = get_settings()
+    return _create_token(
+        user_id,
+        username,
+        kind="refresh",
+        expires_delta=expires_delta or timedelta(days=settings.jwt_refresh_expire_days),
+        session_version=session_version,
+    )
+
+
+def decode_access_token(token: str) -> dict[str, Any]:
+    """Decode and validate a JWT access token."""
+    return _decode_token(token, expected_kind="access")
+
+
+def decode_refresh_token(token: str) -> dict[str, Any]:
+    """Decode and validate a JWT refresh token."""
+    return _decode_token(token, expected_kind="refresh")
 
 
 def token_digest(value: str) -> str:

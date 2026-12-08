@@ -1,23 +1,30 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_authenticated_user, require_csrf
+from app.auth import (
+    clear_session_cookies,
+    get_authenticated_user,
+    require_csrf,
+    resolve_active_user_from_token,
+    set_session_cookies,
+)
 from app.config import get_settings
 from app.db import get_db
 from app.models import User, Workspace, YouTubeOAuthAttempt
 from app.schemas import LoginRequest, LoginResponse, StatusResponse, UserResponse
 from app.security import (
     LoginRateLimiter,
-    create_access_token,
-    generate_csrf_token,
     token_digest,
     verify_account_password,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+_NO_CACHE = {"Cache-Control": "no-store"}
 
 _settings = get_settings()
 login_rate_limiter = LoginRateLimiter(
@@ -66,75 +73,114 @@ async def login(
             detail="Invalid credentials",
         )
 
-    settings = get_settings()
-    max_age = settings.jwt_expire_minutes * 60
-    display_name = user.username or user.email or ""
-    access_token = create_access_token(
-        user_id=user.id, username=display_name, session_version=user.session_version
+    response.headers.update(_NO_CACHE)
+    display_name, csrf_token, expires_in = set_session_cookies(response, user)
+    return LoginResponse(
+        id=user.id,
+        username=display_name,
+        csrf_token=csrf_token,
+        expires_in=expires_in,
     )
-    csrf_token = generate_csrf_token()
 
-    response.set_cookie(
-        key=settings.access_cookie_name,
-        value=access_token,
-        httponly=True,
-        secure=settings.is_cookie_secure,
-        samesite="lax",
-        path="/",
-        max_age=max_age,
+
+@router.post("/refresh", response_model=LoginResponse)
+async def refresh_session_tokens(
+    request: Request,
+    response: Response,
+    _csrf: Annotated[None, Depends(require_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> LoginResponse | JSONResponse:
+    """Renew the short-lived access JWT and roll the refresh window when valid."""
+    settings = get_settings()
+    refresh_token = request.cookies.get(settings.refresh_cookie_name)
+    if not refresh_token:
+        err = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Not authenticated"},
+            headers=_NO_CACHE,
+        )
+        clear_session_cookies(err)
+        return err
+
+    try:
+        user, _ = await resolve_active_user_from_token(refresh_token, db, kind="refresh")
+    except HTTPException as exc:
+        err = JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=_NO_CACHE,
+        )
+        clear_session_cookies(err)
+        return err
+
+    response.headers.update(_NO_CACHE)
+    display_name, csrf_token, expires_in = set_session_cookies(response, user)
+    return LoginResponse(
+        id=user.id,
+        username=display_name,
+        csrf_token=csrf_token,
+        expires_in=expires_in,
     )
-    response.set_cookie(
-        key=settings.csrf_cookie_name,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.is_cookie_secure,
-        samesite="lax",
-        path="/",
-        max_age=max_age,
-    )
-    return LoginResponse(id=user.id, username=display_name, csrf_token=csrf_token)
+
+
+async def _get_logout_user(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> User:
+    """Allow logging out using either the access cookie or a still-valid refresh cookie."""
+    settings = get_settings()
+    access_token = request.cookies.get(settings.access_cookie_name)
+    if access_token:
+        try:
+            user, _ = await resolve_active_user_from_token(access_token, db, kind="access")
+            return user
+        except HTTPException:
+            pass
+    refresh_token = request.cookies.get(settings.refresh_cookie_name)
+    if refresh_token:
+        user, _ = await resolve_active_user_from_token(refresh_token, db, kind="refresh")
+        return user
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
 
 @router.post("/logout", response_model=StatusResponse)
 async def logout(
     response: Response,
     request: Request,
-    user: Annotated[User, Depends(get_authenticated_user)],
+    user: Annotated[User, Depends(_get_logout_user)],
     _csrf: Annotated[None, Depends(require_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StatusResponse:
-    """Clear admin session and CSRF cookies."""
+    """Clear admin session, refresh, and CSRF cookies."""
     settings = get_settings()
-    await db.execute(
-        delete(YouTubeOAuthAttempt).where(
-            YouTubeOAuthAttempt.user_id == user.id,
-            YouTubeOAuthAttempt.session_digest
-            == token_digest(request.cookies[settings.access_cookie_name]),
+    access_token = request.cookies.get(settings.access_cookie_name)
+    if access_token:
+        await db.execute(
+            delete(YouTubeOAuthAttempt).where(
+                YouTubeOAuthAttempt.user_id == user.id,
+                YouTubeOAuthAttempt.session_digest == token_digest(access_token),
+            )
         )
-    )
-    await db.commit()
-    response.delete_cookie(
-        key=settings.access_cookie_name,
-        path="/",
-        secure=settings.is_cookie_secure,
-        samesite="lax",
-    )
-    response.delete_cookie(
-        key=settings.csrf_cookie_name,
-        path="/",
-        secure=settings.is_cookie_secure,
-        samesite="lax",
-    )
+        await db.commit()
+    response.headers.update(_NO_CACHE)
+    clear_session_cookies(response)
     return StatusResponse(status="logged_out")
 
 
 @router.get("/me", response_model=UserResponse)
 async def me(
+    request: Request,
+    response: Response,
     user: Annotated[User, Depends(get_authenticated_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
     """Return the currently authenticated account and setup capabilities."""
     workspace_id = await db.scalar(select(Workspace.id).where(Workspace.owner_user_id == user.id))
+    exp = getattr(request.state, "access_token_exp", None)
+    if exp is not None:
+        expires_in = max(0, int(exp - datetime.now(UTC).timestamp()))
+        response.headers["X-Session-Expires-In"] = str(expires_in)
+    response.headers.update(_NO_CACHE)
     return UserResponse(
         id=user.id,
         username=user.username or user.email or "",

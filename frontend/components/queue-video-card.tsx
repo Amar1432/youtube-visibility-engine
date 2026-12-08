@@ -13,7 +13,8 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { CommentGroup } from "@/lib/api";
+import { CommentGroup, CommentReplyItem } from "@/lib/api";
+import { CommentReplyThread } from "@/components/comment-reply-thread";
 import { Badge, Button, Input, Label, Textarea } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ interface QueueVideoCardProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   canPublish: boolean;
+  postingChannelId?: string | null;
+  postingChannelName?: string | null;
   busyId: number | null;
   editingId: number | null;
   editText: string;
@@ -59,6 +62,7 @@ interface QueueVideoCardProps {
     commentId: number,
     outcome: "verified_posted" | "confirmed_not_sent" | "inconclusive",
   ) => void;
+  onReplyPosted: (commentId: number, reply: CommentReplyItem) => void;
 }
 
 function commentTone(state: string) {
@@ -172,6 +176,8 @@ export function QueueVideoCard({
   collapsed,
   onToggleCollapse,
   canPublish,
+  postingChannelId,
+  postingChannelName,
   busyId,
   editingId,
   editText,
@@ -194,6 +200,7 @@ export function QueueVideoCard({
   onStartRecover,
   onRecoveryYtIdChange,
   onRecover,
+  onReplyPosted,
 }: QueueVideoCardProps) {
   const [thumbFailed, setThumbFailed] = useState(false);
   const summary = summarizeStates(group);
@@ -380,37 +387,17 @@ export function QueueVideoCard({
                     </p>
                   )}
 
-                  {c.replies && c.replies.length > 0 && (
-                    <div className="space-y-2 rounded-md border border-border bg-surface p-3">
-                      <p className="text-xs font-medium text-muted">
-                        Replies ({c.replies.length})
-                      </p>
-                      {c.replies.map((reply) => (
-                        <div
-                          key={reply.id}
-                          className="border-l-2 border-emerald-500/50 pl-3 text-xs space-y-0.5"
-                        >
-                          <div className="flex flex-wrap items-center gap-2 text-muted">
-                            <span className="font-medium text-foreground">
-                              {reply.author_display_name}
-                            </span>
-                            {reply.published_at && (
-                              <span>{formatKolkataDateTime(reply.published_at)}</span>
-                            )}
-                            <a
-                              href={`https://www.youtube.com/watch?v=${group.youtube_video_id}&lc=${reply.youtube_reply_id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline underline-offset-2"
-                            >
-                              View on YouTube
-                            </a>
-                          </div>
-                          <p className="text-[13px] text-foreground">{reply.text}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <CommentReplyThread
+                    commentId={c.id}
+                    youtubeVideoId={group.youtube_video_id}
+                    youtubeCommentId={c.youtube_comment_id}
+                    commentState={c.state}
+                    replies={c.replies}
+                    postingChannelId={c.posting_channel_id ?? postingChannelId}
+                    postingChannelName={postingChannelName}
+                    canReply={canPublish}
+                    onReplyPosted={(reply) => onReplyPosted(c.id, reply)}
+                  />
 
                   {c.last_error && (
                     <p className="text-xs text-red-600 dark:text-red-400">

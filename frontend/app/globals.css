@@ -64,3 +64,29 @@
     -webkit-font-smoothing: antialiased;
   }
 }
+
+.brand-banner-dark {
+  display: none;
+}
+
+.brand-banner-light {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .brand-banner-dark {
+    display: block;
+  }
+
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .brand-banner-light {
+    display: none;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .brand-banner-dark {
+  display: block;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .brand-banner-light {
+  display: none;
+}

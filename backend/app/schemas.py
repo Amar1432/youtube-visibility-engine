@@ -48,11 +48,12 @@ class PasswordConfirmation(AccountTokenRequest):
 
 
 class LoginResponse(BaseModel):
-    """Response returned on successful login."""
+    """Response returned on successful login or token refresh."""
 
     id: int
     username: str
     csrf_token: str
+    expires_in: int
 
 
 class UserResponse(BaseModel):
@@ -131,6 +132,12 @@ class VideoResponse(BaseModel):
     retry_count: int
     next_retry_at: datetime | None
     last_error: str | None
+
+
+class CommentReplyCreateRequest(BaseModel):
+    """Reply text to publish under a posted YouTube comment thread."""
+
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class CommentReplyResponse(BaseModel):
@@ -307,6 +314,7 @@ class CommentReportItem(BaseModel):
     approved_at: datetime | None
     posted_at: datetime | None
     youtube_comment_id: str | None
+    posting_channel_id: str | None = None
     last_error: str | None
     replies: list[CommentReplyResponse] = []
 
