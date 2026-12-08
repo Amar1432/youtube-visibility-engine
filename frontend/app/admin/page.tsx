@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Lock, Search } from "lucide-react";
 import { AdminUserCard } from "@/components/admin-user-card";
 import { Badge, Button, Card, Input, Label } from "@/components/ui";
 import {
@@ -10,16 +11,62 @@ import {
   apiFetch,
   User,
 } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 interface GeneratedSecretBanner {
   identity: string;
   password: string;
 }
 
+function CapacityCard({
+  label,
+  used,
+  limit,
+  suffix,
+  barClass,
+}: {
+  label: string;
+  used: number;
+  limit: number;
+  suffix: string;
+  barClass: string;
+}) {
+  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return (
+    <Card className="flex h-full flex-col justify-between gap-2 p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted">{label}</span>
+        <span className="font-mono text-xs text-muted tabular-nums">
+          {pct}% {suffix}
+        </span>
+      </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-lg font-semibold text-foreground tabular-nums">
+          {used} / {limit}
+        </span>
+      </div>
+      <div
+        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted"
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${label} ${suffix}`}
+      >
+        <div
+          className={cn("h-full rounded-full transition-all", barClass)}
+          style={{ width: `${Math.max(used > 0 ? 4 : 0, pct)}%` }}
+        />
+      </div>
+    </Card>
+  );
+}
+
 export default function AdminPage() {
   const [me, setMe] = useState<User | null>(null);
   const [limits, setLimits] = useState<AdminPlatformLimits | null>(null);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [userSearch, setUserSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [savingLimits, setSavingLimits] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
@@ -154,6 +201,24 @@ export default function AdminPage() {
     }
   }
 
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) => {
+      const hay = [
+        u.email ?? "",
+        u.username ?? "",
+        u.is_superadmin ? "superadmin" : "",
+        `user #${u.id}`,
+        u.workspace_id !== null ? `workspace #${u.workspace_id}` : "",
+        u.is_active ? "active" : "suspended",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [users, userSearch]);
+
   if (loading) {
     return <p className="text-[13px] text-muted">Loading admin console...</p>;
   }
@@ -163,20 +228,28 @@ export default function AdminPage() {
       <Card className="p-5">
         <h1 className="text-base font-semibold">Superadmin access required</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Only the platform superadmin account can manage global defaults, workspace limits, and users.
+          Only the platform superadmin account can manage global defaults, workspace limits, and
+          users.
         </p>
       </Card>
     );
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Superadmin</h1>
-        <p className="text-[13px] text-muted">
-          Manage default platform limits, per-workspace overrides, and user accounts. Private user drafts, OAuth tokens, and Telegram credentials remain isolated.
+    <div className="space-y-4">
+      <header className="space-y-1 pb-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Superadmin</h1>
+          <Badge tone="success" className="gap-1 rounded-full px-2.5">
+            <Lock className="h-3 w-3" aria-hidden="true" />
+            Workspace Isolation Active
+          </Badge>
+        </div>
+        <p className="max-w-3xl text-[13px] text-muted">
+          Manage default platform limits, per-workspace overrides, and user accounts. Private user
+          drafts, OAuth tokens, and Telegram credentials remain isolated.
         </p>
-      </div>
+      </header>
 
       {error && (
         <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
@@ -195,11 +268,10 @@ export default function AdminPage() {
               <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
                 One-time generated password for {secretBanner.identity}
               </p>
-              <p className="font-mono text-sm font-semibold select-all">
-                {secretBanner.password}
-              </p>
+              <p className="font-mono text-sm font-semibold select-all">{secretBanner.password}</p>
               <p className="text-xs text-muted">
-                Copy and share this password now. It is not stored in plaintext and cannot be viewed again.
+                Copy and share this password now. It is not stored in plaintext and cannot be
+                viewed again.
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -220,219 +292,387 @@ export default function AdminPage() {
       )}
 
       {limits && (
-        <Card className="p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">Global defaults & capacity</h2>
-            <div className="flex flex-wrap gap-2">
-              <Badge>
-                Accounts: {limits.active_accounts_count} / {limits.max_active_accounts}
-              </Badge>
-              <Badge>
-                Channels: {limits.monitored_channels_count} / {limits.max_monitored_channels}
-              </Badge>
-              <Badge>
-                Generations today: {limits.global_generation_used_today} / {limits.global_daily_generation_limit}
-              </Badge>
-              <Badge>
-                Publishes today: {limits.global_publish_used_today} / {limits.global_daily_publish_limit}
-              </Badge>
-            </div>
-          </div>
-
-          <form onSubmit={saveGlobalLimits} className="space-y-4">
-            <label className="flex items-center gap-2 text-[13px] font-medium">
-              <input
-                type="checkbox"
-                checked={registrationEnabled}
-                onChange={(e) => setRegistrationEnabled(e.target.checked)}
-                disabled={savingLimits}
-                className="h-4 w-4 rounded border-border"
-              />
-              Allow public self-service registration
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <Label htmlFor="global-follow-limit">Default follow limit</Label>
-                <Input
-                  id="global-follow-limit"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={defaultFollowLimit}
-                  onChange={(e) => setDefaultFollowLimit(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-ws-gen-limit">Default daily generations</Label>
-                <Input
-                  id="global-ws-gen-limit"
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={defaultGenLimit}
-                  onChange={(e) => setDefaultGenLimit(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-ws-pub-limit">Default daily publishes</Label>
-                <Input
-                  id="global-ws-pub-limit"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={defaultPublishLimit}
-                  onChange={(e) => setDefaultPublishLimit(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-max-accounts">Max active accounts</Label>
-                <Input
-                  id="global-max-accounts"
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={maxAccounts}
-                  onChange={(e) => setMaxAccounts(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-max-channels">Max monitored channels</Label>
-                <Input
-                  id="global-max-channels"
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={maxChannels}
-                  onChange={(e) => setMaxChannels(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-gen-cap">Global daily generations</Label>
-                <Input
-                  id="global-gen-cap"
-                  type="number"
-                  min={1}
-                  max={1000000}
-                  value={globalGenLimit}
-                  onChange={(e) => setGlobalGenLimit(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="global-pub-cap">Global daily publishes</Label>
-                <Input
-                  id="global-pub-cap"
-                  type="number"
-                  min={1}
-                  max={1000000}
-                  value={globalPublishLimit}
-                  onChange={(e) => setGlobalPublishLimit(e.target.value)}
-                  disabled={savingLimits}
-                  className="mt-1"
-                  required
-                />
-              </div>
-            </div>
-
-            <Button type="submit" size="sm" disabled={savingLimits}>
-              {savingLimits ? "Saving..." : "Save global limits"}
-            </Button>
-          </form>
-        </Card>
+        <section
+          aria-label="Platform capacity metrics"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          <CapacityCard
+            label="Active Accounts"
+            used={limits.active_accounts_count}
+            limit={limits.max_active_accounts}
+            suffix="capacity"
+            barClass="bg-emerald-500"
+          />
+          <CapacityCard
+            label="Monitored Channels"
+            used={limits.monitored_channels_count}
+            limit={limits.max_monitored_channels}
+            suffix="capacity"
+            barClass="bg-emerald-500"
+          />
+          <CapacityCard
+            label="Generations Today"
+            used={limits.global_generation_used_today}
+            limit={limits.global_daily_generation_limit}
+            suffix="daily quota"
+            barClass="bg-blue-500"
+          />
+          <CapacityCard
+            label="Publishes Today"
+            used={limits.global_publish_used_today}
+            limit={limits.global_daily_publish_limit}
+            suffix="daily limit"
+            barClass="bg-emerald-500"
+          />
+        </section>
       )}
 
-      <Card className="p-4">
-        <h2 className="mb-3 text-sm font-semibold">Create user account</h2>
-        <form onSubmit={createUser} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="create-user-email">Email address</Label>
-              <Input
-                id="create-user-email"
-                type="email"
-                maxLength={254}
-                placeholder="user@example.com"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                disabled={creatingUser}
-                className="mt-1"
-                required
-              />
-            </div>
-            {!generatePassword && (
-              <div>
-                <Label htmlFor="create-user-password">Initial password (min 12 chars)</Label>
-                <Input
-                  id="create-user-password"
-                  type="password"
-                  minLength={12}
-                  maxLength={128}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  disabled={creatingUser}
-                  className="mt-1"
-                  required
-                />
-              </div>
-            )}
-          </div>
-          <label className="flex items-center gap-2 text-xs text-muted">
-            <input
-              type="checkbox"
-              checked={generatePassword}
-              onChange={(e) => setGeneratePassword(e.target.checked)}
-              disabled={creatingUser}
-              className="h-4 w-4 rounded border-border"
-            />
-            Generate a random 16-character password automatically
-          </label>
-          <Button type="submit" size="sm" disabled={creatingUser}>
-            {creatingUser ? "Creating..." : "Create user"}
-          </Button>
-        </form>
-      </Card>
+      <section
+        aria-label="Global configuration and user provisioning"
+        className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[65fr_35fr]"
+      >
+        {limits && (
+          <Card className="flex h-full flex-col justify-between p-4">
+            <form onSubmit={saveGlobalLimits} className="flex h-full flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <h2 className="text-[15px] font-semibold tracking-tight">
+                    Global Defaults &amp; Limits
+                  </h2>
+                  <div className="flex items-center gap-2">
+                    <span id="public-reg-label" className="text-xs font-medium text-muted">
+                      Public Registration
+                    </span>
+                    <button
+                      type="button"
+                      id="public-reg-switch"
+                      role="switch"
+                      aria-checked={registrationEnabled}
+                      aria-labelledby="public-reg-label"
+                      disabled={savingLimits}
+                      onClick={() => setRegistrationEnabled((prev) => !prev)}
+                      className={cn(
+                        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
+                        registrationEnabled ? "bg-emerald-500" : "bg-surface-muted border border-border",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "pointer-events-none inline-block h-4 w-4 rounded-full transition-transform",
+                          registrationEnabled
+                            ? "translate-x-4 bg-zinc-950"
+                            : "translate-x-0.5 bg-muted",
+                        )}
+                      />
+                    </button>
+                  </div>
+                </div>
 
-      <div className="space-y-2.5">
-        <h2 className="text-sm font-semibold">Users & workspaces ({users.length})</h2>
-        {limits &&
-          users.map((item) => (
-            <AdminUserCard
-              key={item.id}
-              item={item}
-              defaults={limits}
-              onUpdated={(updated) => {
-                setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-                apiFetch<AdminPlatformLimits>("/api/admin/limits").then(syncLimitsForm).catch(() => {});
-              }}
-              onClosed={() => {
-                loadAdminData();
-              }}
-              onGeneratedPassword={(identity, password) =>
-                setSecretBanner({ identity, password })
-              }
-              onNotice={setNotice}
-              onError={setError}
+                <fieldset className="space-y-2">
+                  <legend className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                    Per-Workspace Defaults
+                  </legend>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <Label htmlFor="global-follow-limit" className="text-muted">
+                        Default follow limit
+                      </Label>
+                      <Input
+                        id="global-follow-limit"
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={defaultFollowLimit}
+                        onChange={(e) => setDefaultFollowLimit(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="global-ws-gen-limit" className="text-muted">
+                        Daily generations
+                      </Label>
+                      <Input
+                        id="global-ws-gen-limit"
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={defaultGenLimit}
+                        onChange={(e) => setDefaultGenLimit(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="global-ws-pub-limit" className="text-muted">
+                        Daily publishes
+                      </Label>
+                      <Input
+                        id="global-ws-pub-limit"
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={defaultPublishLimit}
+                        onChange={(e) => setDefaultPublishLimit(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                  </div>
+                </fieldset>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                    Platform Capacity Caps
+                  </legend>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div>
+                      <Label htmlFor="global-max-accounts" className="text-muted">
+                        Max accounts
+                      </Label>
+                      <Input
+                        id="global-max-accounts"
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={maxAccounts}
+                        onChange={(e) => setMaxAccounts(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="global-max-channels" className="text-muted">
+                        Max channels
+                      </Label>
+                      <Input
+                        id="global-max-channels"
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={maxChannels}
+                        onChange={(e) => setMaxChannels(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="global-gen-cap" className="text-muted">
+                        Global generations
+                      </Label>
+                      <Input
+                        id="global-gen-cap"
+                        type="number"
+                        min={1}
+                        max={1000000}
+                        value={globalGenLimit}
+                        onChange={(e) => setGlobalGenLimit(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="global-pub-cap" className="text-muted">
+                        Global publishes
+                      </Label>
+                      <Input
+                        id="global-pub-cap"
+                        type="number"
+                        min={1}
+                        max={1000000}
+                        value={globalPublishLimit}
+                        onChange={(e) => setGlobalPublishLimit(e.target.value)}
+                        disabled={savingLimits}
+                        className="mt-1 font-mono tabular-nums"
+                        required
+                      />
+                    </div>
+                  </div>
+                </fieldset>
+              </div>
+
+              <div className="flex justify-end border-t border-border pt-3">
+                <Button type="submit" disabled={savingLimits}>
+                  {savingLimits ? "Saving..." : "Save Global Limits"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        )}
+
+        <Card className="flex h-full flex-col justify-between p-4">
+          <form onSubmit={createUser} className="flex h-full flex-col justify-between gap-4">
+            <div className="space-y-4">
+              <div className="space-y-0.5 border-b border-border pb-3">
+                <h2 className="text-[15px] font-semibold tracking-tight">Create User Account</h2>
+                <p className="text-[13px] text-muted">
+                  Provision a new workspace and account
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <Label htmlFor="create-user-email" className="text-muted">
+                    Email address
+                  </Label>
+                  <Input
+                    id="create-user-email"
+                    type="email"
+                    maxLength={254}
+                    placeholder="user@example.com"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    disabled={creatingUser}
+                    className="mt-1"
+                    required
+                  />
+                </div>
+
+                {!generatePassword && (
+                  <div>
+                    <Label htmlFor="create-user-password" className="text-muted">
+                      Initial password (min 12 chars)
+                    </Label>
+                    <Input
+                      id="create-user-password"
+                      type="password"
+                      minLength={12}
+                      maxLength={128}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      disabled={creatingUser}
+                      className="mt-1"
+                      required
+                    />
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={generatePassword}
+                    onChange={(e) => setGeneratePassword(e.target.checked)}
+                    disabled={creatingUser}
+                    className="mt-0.5 h-4 w-4 rounded border-border"
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-xs font-medium text-foreground">
+                      Auto-generate 16-char password
+                    </span>
+                    <span className="text-xs text-muted">
+                      New users receive a verification link.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-3">
+              <Button type="submit" className="w-full" disabled={creatingUser}>
+                {creatingUser ? "Creating..." : "Create User"}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </section>
+
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[15px] font-semibold tracking-tight">Users &amp; Workspaces</h2>
+            <Badge className="rounded-full px-2 font-mono tabular-nums">
+              {filteredUsers.length}
+            </Badge>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted"
             />
-          ))}
-      </div>
+            <Input
+              id="filter-users-input"
+              aria-label="Filter users"
+              type="search"
+              placeholder="Filter users..."
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              className="pl-8"
+            />
+          </div>
+        </div>
+
+        <div className="w-full overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border bg-surface-muted/40">
+                <th
+                  scope="col"
+                  className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted whitespace-nowrap"
+                >
+                  User &amp; Workspace
+                </th>
+                <th
+                  scope="col"
+                  className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted whitespace-nowrap"
+                >
+                  Integrations
+                </th>
+                <th
+                  scope="col"
+                  className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted whitespace-nowrap"
+                >
+                  Daily Usage
+                </th>
+                <th
+                  scope="col"
+                  className="px-4 py-2.5 text-right text-[11px] font-medium uppercase tracking-wider text-muted whitespace-nowrap"
+                >
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-4 py-6 text-center text-[13px] text-muted">
+                    No matching users.
+                  </td>
+                </tr>
+              ) : (
+                limits &&
+                filteredUsers.map((item) => (
+                  <AdminUserCard
+                    key={item.id}
+                    item={item}
+                    defaults={limits}
+                    onUpdated={(updated) => {
+                      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+                      apiFetch<AdminPlatformLimits>("/api/admin/limits")
+                        .then(syncLimitsForm)
+                        .catch(() => {});
+                    }}
+                    onClosed={() => {
+                      loadAdminData();
+                    }}
+                    onGeneratedPassword={(identity, password) =>
+                      setSecretBanner({ identity, password })
+                    }
+                    onNotice={setNotice}
+                    onError={setError}
+                  />
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
     </div>
   );
 }
