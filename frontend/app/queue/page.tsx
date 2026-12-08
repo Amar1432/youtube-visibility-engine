@@ -1,71 +1,74 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
-import {
-  apiFetch,
-  CommentGroup,
-  CommentItem,
-  PublishingSettings,
-} from "@/lib/api";
-import { Badge, Button, Card, Input, Label, Textarea } from "@/components/ui";
-import { formatKolkataDateTime } from "@/lib/utils";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, ChevronsUpDown, Play, Search } from "lucide-react";
+import { QueueVideoCard, type PublishPreview } from "@/components/queue-video-card";
+import { Badge, Button, Card, Input, Select } from "@/components/ui";
+import { apiFetch, CommentGroup, CommentItem, PublishingSettings } from "@/lib/api";
 
-interface PublishPreview {
-  confirmation: string;
-  text: string;
-  youtube_video_id: string;
-  video_title: string | null;
-  posting_channel_id: string;
-  posting_channel_name: string;
+type StateFilter =
+  | "all"
+  | "pending_review"
+  | "approved"
+  | "scheduled"
+  | "attention"
+  | "posted";
+
+interface ChannelBucket {
+  channelId: number;
+  channelName: string;
+  groups: CommentGroup[];
+  pendingCount: number;
+  approvedCount: number;
 }
 
-function commentTone(state: string) {
-  if (state === "approved" || state === "posted") return "success" as const;
-  if (state === "scheduled" || state === "publishing") return "warning" as const;
-  if (state === "failed" || state === "uncertain") return "danger" as const;
-  return "neutral" as const;
+function matchesStateFilter(comment: CommentItem, filter: StateFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "attention") {
+    return comment.state === "uncertain" || comment.state === "failed";
+  }
+  if (filter === "scheduled") {
+    return comment.state === "scheduled" || comment.state === "publishing";
+  }
+  return comment.state === filter;
+}
+
+function matchesSearch(group: CommentGroup, query: string): boolean {
+  if (!query) return true;
+  const hay = [
+    group.title,
+    group.youtube_video_id,
+    group.channel_name,
+    group.context_json?.topic,
+    group.context_json?.content_style,
+    ...group.comments.map((c) => c.text),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(query);
 }
 
 export default function QueuePage() {
   const [groups, setGroups] = useState<CommentGroup[]>([]);
-  const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(
-    null,
-  );
+  const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  const [selectedChannelId, setSelectedChannelId] = useState<number | "all">("all");
+  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedChannels, setCollapsedChannels] = useState<Record<number, boolean>>({});
+  const [collapsedVideos, setCollapsedVideos] = useState<Record<number, boolean>>({});
+
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
-
-  const [preview, setPreview] = useState<
-    (PublishPreview & { commentId: number }) | null
-  >(null);
+  const [preview, setPreview] = useState<(PublishPreview & { commentId: number }) | null>(null);
   const [delaySeconds, setDelaySeconds] = useState(60);
-
-  const [recoveryCommentId, setRecoveryCommentId] = useState<number | null>(
-    null,
-  );
+  const [recoveryCommentId, setRecoveryCommentId] = useState<number | null>(null);
   const [recoveryYtId, setRecoveryYtId] = useState("");
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
-  async function handleAddCustomComment(videoId: number) {
-    const text = (customTexts[videoId] ?? "").trim();
-    if (!text) return;
-    setError(null);
-    try {
-      await apiFetch<CommentItem>("/api/comments/custom", {
-        method: "POST",
-        body: JSON.stringify({ video_id: videoId, text }),
-      });
-      setCustomTexts((prev) => ({ ...prev, [videoId]: "" }));
-      await loadQueue();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to add custom comment",
-      );
-    }
-  }
 
   async function loadQueue() {
     setLoading(true);
@@ -87,6 +90,22 @@ export default function QueuePage() {
   useEffect(() => {
     loadQueue();
   }, []);
+
+  async function handleAddCustomComment(videoId: number) {
+    const text = (customTexts[videoId] ?? "").trim();
+    if (!text) return;
+    setError(null);
+    try {
+      await apiFetch<CommentItem>("/api/comments/custom", {
+        method: "POST",
+        body: JSON.stringify({ video_id: videoId, text }),
+      });
+      setCustomTexts((prev) => ({ ...prev, [videoId]: "" }));
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add custom comment");
+    }
+  }
 
   async function handleAction(
     commentId: number,
@@ -156,8 +175,7 @@ export default function QueuePage() {
         method: "POST",
         body: JSON.stringify({
           outcome,
-          youtube_comment_id:
-            outcome === "verified_posted" ? recoveryYtId : undefined,
+          youtube_comment_id: outcome === "verified_posted" ? recoveryYtId : undefined,
         }),
       });
       setRecoveryCommentId(null);
@@ -187,21 +205,127 @@ export default function QueuePage() {
     }
   }
 
-  const canPublish = Boolean(
-    pubSettings?.connected && pubSettings?.publishing_enabled,
+  const allChannelBuckets = useMemo<ChannelBucket[]>(() => {
+    const map = new Map<number, ChannelBucket>();
+    for (const group of groups) {
+      let bucket = map.get(group.channel_id);
+      if (!bucket) {
+        bucket = {
+          channelId: group.channel_id,
+          channelName: group.channel_name,
+          groups: [],
+          pendingCount: 0,
+          approvedCount: 0,
+        };
+        map.set(group.channel_id, bucket);
+      }
+      bucket.groups.push(group);
+      for (const c of group.comments) {
+        if (c.state === "pending_review") bucket.pendingCount += 1;
+        else if (c.state === "approved") bucket.approvedCount += 1;
+      }
+    }
+    return Array.from(map.values());
+  }, [groups]);
+
+  const totalPending = useMemo(
+    () => allChannelBuckets.reduce((acc, b) => acc + b.pendingCount, 0),
+    [allChannelBuckets],
   );
+  const totalApproved = useMemo(
+    () => allChannelBuckets.reduce((acc, b) => acc + b.approvedCount, 0),
+    [allChannelBuckets],
+  );
+
+  const activeChannelId =
+    selectedChannelId !== "all" &&
+    !allChannelBuckets.some((bucket) => bucket.channelId === selectedChannelId)
+      ? "all"
+      : selectedChannelId;
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const visibleBuckets = useMemo<ChannelBucket[]>(() => {
+    return allChannelBuckets
+      .filter((bucket) => activeChannelId === "all" || bucket.channelId === activeChannelId)
+      .map((bucket) => {
+        const filteredGroups = bucket.groups
+          .filter((group) => matchesSearch(group, normalizedSearch))
+          .map((group) =>
+            stateFilter === "all"
+              ? group
+              : {
+                  ...group,
+                  comments: group.comments.filter((c) => matchesStateFilter(c, stateFilter)),
+                },
+          )
+          .filter((group) => group.comments.length > 0);
+        return { ...bucket, groups: filteredGroups };
+      })
+      .filter((bucket) => bucket.groups.length > 0);
+  }, [allChannelBuckets, activeChannelId, stateFilter, normalizedSearch]);
+
+  const visibleVideoIds = useMemo(
+    () => visibleBuckets.flatMap((bucket) => bucket.groups.map((g) => g.video_id)),
+    [visibleBuckets],
+  );
+  const allVideosCollapsed =
+    visibleVideoIds.length > 0 && visibleVideoIds.every((id) => Boolean(collapsedVideos[id]));
+
+  function toggleAllVideos() {
+    const nextState = !allVideosCollapsed;
+    setCollapsedVideos((prev) => {
+      const copy = { ...prev };
+      for (const id of visibleVideoIds) {
+        copy[id] = nextState;
+      }
+      return copy;
+    });
+  }
+
+  const canPublish = Boolean(pubSettings?.connected && pubSettings?.publishing_enabled);
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">
-          Approval Queue
-        </h1>
-        <p className="text-[13px] text-muted">
-          Review ranked comment alternatives grouped by video. Approval saves a
-          decision; only an explicit Publish confirmation authorizes a YouTube
-          write.
-        </p>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+              Approval Queue
+            </h1>
+            {totalPending > 0 && <Badge tone="warning">{totalPending} pending</Badge>}
+          </div>
+          <p className="text-[13px] text-muted">
+            Review ranked comment alternatives grouped by channel and video. Approval saves a
+            decision; only an explicit Publish confirmation authorizes a YouTube write.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5 sm:w-auto sm:shrink-0">
+          <Card className="px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+              Channels
+            </div>
+            <p className="mt-1 text-lg font-semibold leading-none">
+              {allChannelBuckets.length}
+            </p>
+          </Card>
+          <Card className="px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              Pending Review
+            </div>
+            <p className="mt-1 text-lg font-semibold leading-none">{totalPending}</p>
+          </Card>
+          <Card className="px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Approved Drafts
+            </div>
+            <p className="mt-1 text-lg font-semibold leading-none">{totalApproved}</p>
+          </Card>
+        </div>
       </div>
 
       {error && (
@@ -213,383 +337,185 @@ export default function QueuePage() {
       {loading ? (
         <p className="text-[13px] text-muted">Loading queue...</p>
       ) : groups.length === 0 ? (
-        <Card className="p-5 text-[13px] text-muted">
-          No drafts awaiting review.
-        </Card>
+        <Card className="p-5 text-[13px] text-muted">No drafts awaiting review.</Card>
       ) : (
         <div className="space-y-4">
-          {groups.map((group) => (
-            <Card key={group.video_id} className="p-4 space-y-3">
-              <div className="flex flex-col gap-2 border-b border-border pb-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1">
-                  <h2 className="text-base font-semibold">
-                    {group.title || group.youtube_video_id}
-                  </h2>
-                  <p className="text-xs text-muted">
-                    {group.channel_name} · Published{" "}
-                    {formatKolkataDateTime(group.published_at)} · Views:{" "}
-                    {group.view_count !== null
-                      ? group.view_count.toLocaleString()
-                      : "Unavailable"}
-                  </p>
-                  {group.context_json?.topic && (
-                    <p className="text-xs text-muted">
-                      Topic: {group.context_json.topic}
-                      {group.context_json.content_style
-                        ? ` · Style: ${group.context_json.content_style}`
-                        : ""}
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <a
-                    href={group.video_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4"
-                  >
-                    Open video
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                {group.comments.map((c) => {
-                  const isEditing = editingId === c.id;
-                  const confirmation =
-                    preview?.commentId === c.id && c.state === "approved" ? preview : null;
-                  const isRecovering = recoveryCommentId === c.id;
-                  const isBusy = busyId === c.id;
-                  const isLocked = [
-                    "scheduled",
-                    "publishing",
-                    "uncertain",
-                    "posted",
-                  ].includes(c.state);
-
-                  return (
-                    <div
-                      key={c.id}
-                      className="rounded-md border border-border bg-surface-muted/40 p-3 space-y-2.5"
-                    >
-                      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                        <div className="flex-1 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge>{c.tone}</Badge>
-                            <Badge tone={commentTone(c.state)}>{c.state}</Badge>
-                            <span className="text-xs font-medium">
-                              Score {c.rank_score}/100 (AI estimate)
-                            </span>
-                            <span className="text-xs text-muted">
-                              Created {formatKolkataDateTime(c.created_at)}
-                            </span>
-                          </div>
-
-                          {isEditing ? (
-                            <div className="space-y-2">
-                              <Textarea
-                                aria-label="Edit comment draft"
-                                rows={3}
-                                value={editText}
-                                onChange={(e) => setEditText(e.target.value)}
-                              />
-                              <div className="flex gap-1.5">
-                                <Button
-                                  size="sm"
-                                  disabled={isBusy}
-                                  onClick={() => handleSaveEdit(c.id)}
-                                >
-                                  Save edit
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setEditingId(null)}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="text-[13px] leading-relaxed">{c.text}</p>
-                          )}
-
-                          {c.state === "scheduled" && (
-                            <p className="text-xs text-amber-700 dark:text-amber-300">
-                              Scheduled for {formatKolkataDateTime(c.due_at)} as{" "}
-                              {c.posting_identity}
-                            </p>
-                          )}
-
-                          {c.state === "posted" && (
-                            <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                              Posted {formatKolkataDateTime(c.posted_at)} · ID:{" "}
-                              <span className="font-mono">
-                                {c.youtube_comment_id}
-                              </span>
-                            </p>
-                          )}
-
-                          {c.replies && c.replies.length > 0 && (
-                            <div className="mt-2 space-y-2 rounded-lg border border-border bg-surface p-3">
-                              <p className="text-xs font-medium text-muted">
-                                Replies ({c.replies.length})
-                              </p>
-                              {c.replies.map((reply) => (
-                                <div
-                                  key={reply.id}
-                                  className="border-l-2 border-emerald-500/50 pl-3 text-xs space-y-0.5"
-                                >
-                                  <div className="flex flex-wrap items-center gap-2 text-muted">
-                                    <span className="font-medium text-foreground">
-                                      {reply.author_display_name}
-                                    </span>
-                                    {reply.published_at && (
-                                      <span>
-                                        {formatKolkataDateTime(
-                                          reply.published_at,
-                                        )}
-                                      </span>
-                                    )}
-                                    <a
-                                      href={`https://www.youtube.com/watch?v=${group.youtube_video_id}&lc=${reply.youtube_reply_id}`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="underline underline-offset-2"
-                                    >
-                                      View on YouTube
-                                    </a>
-                                  </div>
-                                  <p className="text-sm text-foreground">
-                                    {reply.text}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {c.last_error && (
-                            <p className="text-xs text-red-600 dark:text-red-400">
-                              {c.last_error}
-                            </p>
-                          )}
-                        </div>
-
-                        {!isEditing && (
-                          <div className="flex flex-wrap gap-1.5 md:shrink-0">
-                            {c.state === "pending_review" && (
-                              <Button
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => handleAction(c.id, "approve")}
-                              >
-                                Approve
-                              </Button>
-                            )}
-                            {c.state === "approved" && (
-                              <Button
-                                size="sm"
-                                disabled={isBusy || !canPublish}
-                                title={
-                                  canPublish
-                                    ? "Schedule publish"
-                                    : "Connect & enable YouTube publishing in Settings first"
-                                }
-                                onClick={() => handlePreviewPublish(c.id)}
-                              >
-                                Publish
-                              </Button>
-                            )}
-                            {c.state === "scheduled" && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => handleAction(c.id, "cancel")}
-                              >
-                                Cancel scheduled
-                              </Button>
-                            )}
-                            {c.state === "uncertain" && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => setRecoveryCommentId(c.id)}
-                              >
-                                Resolve uncertain
-                              </Button>
-                            )}
-                            {!isLocked && (
-                              <>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setEditingId(c.id);
-                                    setEditText(c.text);
-                                  }}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={isBusy}
-                                  onClick={() =>
-                                    handleAction(c.id, "regenerate")
-                                  }
-                                >
-                                  Regenerate
-                                </Button>
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  disabled={isBusy}
-                                  onClick={() => handleAction(c.id, "reject")}
-                                >
-                                  Reject
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {confirmation && (
-                        <div className="rounded-md border border-border bg-surface p-3.5 space-y-2.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                            Confirm YouTube Publish
-                          </p>
-                          <p className="text-[13px]">
-                            <strong>Video:</strong>{" "}
-                            <a
-                              href={`https://www.youtube.com/watch?v=${confirmation.youtube_video_id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline underline-offset-4"
-                            >
-                              {confirmation.video_title || confirmation.youtube_video_id}
-                            </a>
-                          </p>
-                          <p className="text-[13px]">
-                            <strong>Posting as:</strong>{" "}
-                            {confirmation.posting_channel_name} ({confirmation.posting_channel_id})
-                          </p>
-                          <p className="whitespace-pre-wrap text-[13px]">
-                            <strong>Exact text:</strong> {confirmation.text}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Label htmlFor={`publish-delay-${c.id}`} className="text-muted">
-                              Delay (30–300s):
-                            </Label>
-                            <Input
-                              id={`publish-delay-${c.id}`}
-                              type="number"
-                              min={30}
-                              max={300}
-                              value={delaySeconds}
-                              onChange={(e) =>
-                                setDelaySeconds(Number(e.target.value))
-                              }
-                              className="w-24"
-                            />
-                            <Button
-                              size="sm"
-                              disabled={isBusy || !Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 300}
-                              onClick={() => handleConfirmPublish(c.id)}
-                            >
-                              Confirm & Schedule
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setPreview(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-
-                      {isRecovering && (
-                        <div className="rounded-md border border-red-500/40 bg-surface p-3.5 space-y-2.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
-                            Manual Recovery for Uncertain Send
-                          </p>
-                          <p className="text-xs text-muted">
-                            Check {c.posting_identity || c.posting_channel_id || "the original posting channel"} on this video before resolving.
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Input
-                              aria-label="YouTube Comment ID"
-                              placeholder="YouTube Comment ID (if verified on YouTube)"
-                              value={recoveryYtId}
-                              onChange={(e) => setRecoveryYtId(e.target.value)}
-                              className="max-w-xs"
-                            />
-                            <Button
-                              size="sm"
-                              disabled={isBusy || !recoveryYtId.trim()}
-                              onClick={() =>
-                                handleRecover(c.id, "verified_posted")
-                              }
-                            >
-                              Record Verified Post
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={isBusy}
-                              onClick={() =>
-                                handleRecover(c.id, "confirmed_not_sent")
-                              }
-                            >
-                              Confirmed Not Sent
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={isBusy}
-                              onClick={() =>
-                                handleRecover(c.id, "inconclusive")
-                              }
-                            >
-                              Keep Blocked (Inconclusive)
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row">
-                <Input
-                  aria-label="Custom comment"
-                  placeholder="Write a custom comment for this video..."
-                  value={customTexts[group.video_id] ?? ""}
-                  onChange={(e) =>
-                    setCustomTexts((prev) => ({
-                      ...prev,
-                      [group.video_id]: e.target.value,
-                    }))
-                  }
-                />
+          <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
+            <div
+              className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-surface-muted/60 p-1"
+              role="group"
+              aria-label="Filter by channel"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant={activeChannelId === "all" ? "primary" : "ghost"}
+                onClick={() => setSelectedChannelId("all")}
+              >
+                All channels ({groups.length})
+              </Button>
+              {allChannelBuckets.map((bucket) => (
                 <Button
-                  variant="outline"
-                  className="shrink-0"
-                  disabled={!(customTexts[group.video_id] ?? "").trim()}
-                  onClick={() => handleAddCustomComment(group.video_id)}
+                  key={bucket.channelId}
+                  type="button"
+                  size="sm"
+                  variant={activeChannelId === bucket.channelId ? "primary" : "ghost"}
+                  onClick={() => setSelectedChannelId(bucket.channelId)}
                 >
-                  Add custom comment
+                  <span>{bucket.channelName}</span>
+                  <span className="opacity-75">({bucket.groups.length})</span>
                 </Button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[210px] flex-1 sm:flex-initial">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+                <Input
+                  id="queue-search"
+                  aria-label="Search videos or comments"
+                  placeholder="Search videos or comments..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-8"
+                />
               </div>
+              <Select
+                id="queue-state-filter"
+                aria-label="Filter drafts by state"
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value as StateFilter)}
+                className="w-40"
+              >
+                <option value="all">All draft states</option>
+                <option value="pending_review">Needs review</option>
+                <option value="approved">Approved</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="attention">Uncertain / Failed</option>
+                <option value="posted">Posted</option>
+              </Select>
+              {visibleVideoIds.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={toggleAllVideos}>
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                  {allVideosCollapsed ? "Expand all" : "Collapse all"}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {visibleBuckets.length === 0 ? (
+            <Card className="p-5 text-[13px] text-muted">
+              No drafts match the selected channel, search, or state filter.
             </Card>
-          ))}
+          ) : (
+            <div className="space-y-4">
+              {visibleBuckets.map((bucket) => {
+                const isChannelCollapsed =
+                  activeChannelId === "all" && Boolean(collapsedChannels[bucket.channelId]);
+                return (
+                  <Card key={bucket.channelId} className="overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-4 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedChannels((prev) => ({
+                            ...prev,
+                            [bucket.channelId]: !isChannelCollapsed,
+                          }))
+                        }
+                        className="inline-flex items-center gap-2 text-left text-sm font-semibold tracking-tight hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        aria-expanded={!isChannelCollapsed}
+                      >
+                        <span className="inline-flex h-5 w-7 items-center justify-center rounded bg-red-600 text-white">
+                          <Play className="h-2.5 w-2.5 fill-current" />
+                        </span>
+                        <span>{bucket.channelName}</span>
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge>
+                          {bucket.groups.length}{" "}
+                          {bucket.groups.length === 1 ? "video" : "videos"}
+                        </Badge>
+                        {bucket.pendingCount > 0 && (
+                          <Badge tone="warning">{bucket.pendingCount} pending</Badge>
+                        )}
+                        {bucket.approvedCount > 0 && (
+                          <Badge tone="success">{bucket.approvedCount} approved</Badge>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedChannels((prev) => ({
+                              ...prev,
+                              [bucket.channelId]: !isChannelCollapsed,
+                            }))
+                          }
+                          aria-label={isChannelCollapsed ? "Expand channel" : "Collapse channel"}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground"
+                        >
+                          {isChannelCollapsed ? (
+                            <ChevronRight className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {!isChannelCollapsed && (
+                      <div className="divide-y divide-border">
+                        {bucket.groups.map((group) => (
+                          <QueueVideoCard
+                            key={group.video_id}
+                            group={group}
+                            collapsed={Boolean(collapsedVideos[group.video_id])}
+                            onToggleCollapse={() =>
+                              setCollapsedVideos((prev) => ({
+                                ...prev,
+                                [group.video_id]: !prev[group.video_id],
+                              }))
+                            }
+                            canPublish={canPublish}
+                            busyId={busyId}
+                            editingId={editingId}
+                            editText={editText}
+                            preview={preview}
+                            delaySeconds={delaySeconds}
+                            recoveryCommentId={recoveryCommentId}
+                            recoveryYtId={recoveryYtId}
+                            customText={customTexts[group.video_id] ?? ""}
+                            onCustomTextChange={(value) =>
+                              setCustomTexts((prev) => ({
+                                ...prev,
+                                [group.video_id]: value,
+                              }))
+                            }
+                            onAddCustomComment={() => handleAddCustomComment(group.video_id)}
+                            onAction={handleAction}
+                            onStartEdit={(commentId, text) => {
+                              setEditingId(commentId);
+                              setEditText(text);
+                            }}
+                            onEditTextChange={setEditText}
+                            onSaveEdit={handleSaveEdit}
+                            onCancelEdit={() => setEditingId(null)}
+                            onPreviewPublish={handlePreviewPublish}
+                            onDelayChange={setDelaySeconds}
+                            onConfirmPublish={handleConfirmPublish}
+                            onCancelPreview={() => setPreview(null)}
+                            onStartRecover={(commentId) => setRecoveryCommentId(commentId)}
+                            onRecoveryYtIdChange={setRecoveryYtId}
+                            onRecover={handleRecover}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
