@@ -9,8 +9,10 @@ import httpx
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
-_provider_lock = asyncio.Lock()
+_provider_lock: asyncio.Lock | None = None
+_provider_lock_loop: asyncio.AbstractEventLoop | None = None
 _http_client: httpx.AsyncClient | None = None
+_http_client_loop: asyncio.AbstractEventLoop | None = None
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.I)
 _HASHTAG_RE = re.compile(r"(?:^|\s)#\w+")
@@ -140,19 +142,31 @@ def build_untrusted_metadata_payload(title: str, category: str, description: str
     }
 
 
+def _get_provider_lock() -> asyncio.Lock:
+    global _provider_lock, _provider_lock_loop
+    loop = asyncio.get_running_loop()
+    if _provider_lock is None or _provider_lock_loop is not loop:
+        _provider_lock = asyncio.Lock()
+        _provider_lock_loop = loop
+    return _provider_lock
+
+
 def _get_shared_http_client() -> httpx.AsyncClient:
-    global _http_client
-    if _http_client is None or _http_client.is_closed:
+    global _http_client, _http_client_loop
+    loop = asyncio.get_running_loop()
+    if _http_client is None or _http_client.is_closed or _http_client_loop is not loop:
         _http_client = httpx.AsyncClient(timeout=45.0)
+        _http_client_loop = loop
     return _http_client
 
 
 async def close_nebius_client() -> None:
     """Close the shared keep-alive HTTP client on application shutdown."""
-    global _http_client
+    global _http_client, _http_client_loop
     if _http_client is not None and not _http_client.is_closed:
         await _http_client.aclose()
     _http_client = None
+    _http_client_loop = None
 
 
 def _log_token_usage(model: str, data: dict[str, Any]) -> None:
@@ -188,7 +202,7 @@ async def _post_chat_completion(
     }
 
     try:
-        async with _provider_lock:
+        async with _get_provider_lock():
             http_client = client if client is not None else _get_shared_http_client()
             response = await http_client.post(url, headers=headers, json=payload, timeout=45.0)
     except httpx.HTTPError as exc:

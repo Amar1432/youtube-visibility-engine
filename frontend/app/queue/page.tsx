@@ -61,6 +61,8 @@ export default function QueuePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const [selectedChannelId, setSelectedChannelId] = useState<number | "all">("all");
   const [stateFilter, setStateFilter] = useState<StateFilter>("all");
@@ -96,6 +98,22 @@ export default function QueuePage() {
   useEffect(() => {
     loadQueue();
   }, []);
+
+  async function handleClearQueue() {
+    setClearing(true);
+    setError(null);
+    try {
+      await apiFetch<{ cleared: number }>("/api/comments/clear", { method: "POST" });
+      setConfirmClear(false);
+      setPreview(null);
+      setEditingId(null);
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear queue");
+    } finally {
+      setClearing(false);
+    }
+  }
 
   async function handleAddCustomComment(videoId: number) {
     const text = (customTexts[videoId] ?? "").trim();
@@ -351,6 +369,30 @@ export default function QueuePage() {
       {error && (
         <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
+        </Card>
+      )}
+
+      {!loading && groups.length > 0 && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+          <p className="text-[13px] text-muted">
+            {confirmClear
+              ? "Reject all pending and approved drafts across all channels, including drafts outside the current filters? Scheduled posts and history will be kept."
+              : "Clear pending and approved drafts from the queue."}
+          </p>
+          <div className="flex gap-2">
+            {confirmClear && (
+              <Button variant="outline" onClick={() => setConfirmClear(false)} disabled={clearing}>
+                Cancel
+              </Button>
+            )}
+            <Button
+              variant={confirmClear ? "destructive" : "outline"}
+              disabled={clearing || busyId !== null}
+              onClick={() => confirmClear ? handleClearQueue() : setConfirmClear(true)}
+            >
+              {clearing ? "Clearing..." : confirmClear ? "Confirm clear" : "Clear queue"}
+            </Button>
+          </div>
         </Card>
       )}
 

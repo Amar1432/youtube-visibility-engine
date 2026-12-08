@@ -28,6 +28,7 @@ from app.db import async_session_factory, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routes.accounts import account_rate_limiter  # noqa: E402
 from app.routes.auth import login_rate_limiter  # noqa: E402
+from app.services.nebius import close_nebius_client  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -57,6 +58,7 @@ async def clean_state() -> AsyncIterator[None]:
                 )
             )
             await session.commit()
+        await close_nebius_client()
         await engine.dispose()
 
 

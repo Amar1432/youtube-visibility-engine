@@ -2,12 +2,21 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
+from app.models import (
+    Channel,
+    Comment,
+    OAuthAccount,
+    User,
+    Video,
+    Workspace,
+    WorkspaceFollow,
+    WorkspaceVideo,
+)
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import (
     VALID_TONES,
@@ -15,6 +24,7 @@ from app.services.comment_checks import (
     validate_candidate,
     validate_context,
 )
+from app.services.limits import get_workspace_limits
 from app.services.nebius import (
     NebiusError,
     NebiusOutputError,
@@ -23,12 +33,157 @@ from app.services.nebius import (
     has_sufficient_metadata,
     request_replacement_drafts,
 )
+from app.services.oauth import OAuthError, get_valid_access_token
+from app.services.publishing import (
+    active_source,
+    count_daily_capacity_used,
+    lock_posting_identity,
+    lock_publish_scope,
+    reserved_video,
+)
 from app.services.subscriptions import lock_channel
 from app.services.telegram import TelegramDraftItem, send_drafts_alert
 from app.services.workspace_telegram import enqueue_alert
-from app.services.workspace_videos import eligible_follow
+from app.services.workspace_videos import eligible_follow, lock_video_state
+from app.services.youtube import YouTubeAPIError, rate_video
 
 logger = logging.getLogger(__name__)
+
+
+async def _apply_post_generation_automation(
+    session: AsyncSession,
+    *,
+    video_id: int,
+    youtube_video_id: str,
+    workspace_id: int | None,
+    draft_snapshots: list[tuple[int, str, int, int, str]],
+) -> bool:
+    """Optionally auto-like the video and auto-schedule the top draft when enabled."""
+    if not draft_snapshots:
+        return False
+    app_settings = await get_or_create_app_settings(session, workspace_id)
+    if not (app_settings.auto_like_enabled or app_settings.auto_reply_enabled):
+        return False
+
+    auto_like_enabled = app_settings.auto_like_enabled
+    auto_comment_enabled = app_settings.auto_reply_enabled
+    publish_delay = app_settings.publish_delay_seconds
+
+    if workspace_id is not None:
+        owner_active = await session.scalar(
+            select(User.is_active)
+            .join(Workspace, Workspace.owner_user_id == User.id)
+            .where(
+                Workspace.id == workspace_id,
+                Workspace.closed_at.is_(None),
+                User.is_active.is_(True),
+            )
+        )
+        if not owner_active:
+            return False
+
+    video_row = await session.scalar(
+        select(Video).options(selectinload(Video.channel)).where(Video.id == video_id)
+    )
+    if video_row is None or not await active_source(session, video_row, workspace_id):
+        return False
+
+    account = await session.scalar(
+        select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+    )
+    if account is None or not account.publishing_enabled:
+        return False
+
+    if auto_like_enabled:
+        try:
+            token = await get_valid_access_token(
+                session, account, workspace_id=workspace_id, commit=True
+            )
+            await rate_video(token, youtube_video_id, rating="like")
+        except (OAuthError, YouTubeAPIError) as exc:
+            logger.warning("Auto-like failed for video %s: %s", youtube_video_id, exc)
+
+    if not auto_comment_enabled:
+        return False
+
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext("global publish budget")))
+    )
+    await lock_publish_scope(session, workspace_id)
+    if await lock_video_state(session, video_id, workspace_id) is None:
+        await session.commit()
+        return False
+
+    account = await session.scalar(
+        select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
+    )
+    if account is None or not account.publishing_enabled:
+        await session.commit()
+        return False
+    await lock_posting_identity(session, account.posting_channel_id)
+    account = await session.scalar(
+        select(OAuthAccount)
+        .where(OAuthAccount.id == account.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if account is None or not account.publishing_enabled:
+        await session.commit()
+        return False
+
+    video_row = await session.scalar(
+        select(Video).options(selectinload(Video.channel)).where(Video.id == video_id)
+    )
+    if video_row is None or not await active_source(session, video_row, workspace_id):
+        await session.commit()
+        return False
+
+    best_id, _, _, _, _ = max(
+        draft_snapshots, key=lambda item: (item[2], item[3], -item[0])
+    )
+    best = await session.scalar(
+        select(Comment)
+        .where(Comment.id == best_id, Comment.workspace_id == workspace_id)
+        .with_for_update()
+    )
+    if best is None or best.state != "pending_review":
+        await session.commit()
+        return False
+    if await reserved_video(session, best, account.posting_channel_id):
+        await session.commit()
+        return False
+
+    sched_now = datetime.now(UTC)
+    due_at = sched_now + timedelta(seconds=publish_delay)
+    platform, ws_limits = await get_workspace_limits(session, workspace_id)
+    used = await count_daily_capacity_used(session, account.posting_channel_id, now_utc=due_at)
+    global_used = await count_daily_capacity_used(session, None, now_utc=due_at)
+    if used >= ws_limits.daily_publish_limit or global_used >= platform.global_daily_publish_limit:
+        await session.commit()
+        return False
+
+    await session.execute(
+        update(Comment)
+        .where(
+            Comment.workspace_id == workspace_id,
+            Comment.video_id == video_id,
+            Comment.id != best.id,
+            Comment.state.in_(("pending_review", "approved")),
+        )
+        .values(state="superseded", approved_at=None, approved_text=None)
+    )
+    best.state = "scheduled"
+    best.approved_at = sched_now
+    best.approved_text = best.text
+    best.confirmed_text = best.text
+    best.publish_revision += 1
+    best.posting_channel_id = account.posting_channel_id
+    best.posting_identity = account.posting_channel_name
+    best.posting_authorization_version = account.authorization_version
+    best.due_at = due_at
+    best.last_error = None
+    await session.commit()
+    return True
 
 
 def _validate_batch(
@@ -345,21 +500,37 @@ async def generate_drafts_for_video(
         work.processing_state = "no_drafts"
         work.status_reason = "No generated drafts passed validation checks"
 
-    if workspace_id is not None and saved_comments:
-        await enqueue_alert(session, workspace_id, "drafts", video.id)
+    await session.flush()
+    draft_snapshots = [
+        (c.id, c.tone, c.rank_score, c.relevance_score, c.text) for c in saved_comments
+    ]
+    video_id_val = video.id
+    yt_video_id_val = video.youtube_video_id
+    channel_display_name = channel.display_name
+
+    if workspace_id is not None and draft_snapshots:
+        await enqueue_alert(session, workspace_id, "drafts", video_id_val)
     await session.commit()
 
-    if workspace_id is None and saved_comments:
+    auto_scheduled = await _apply_post_generation_automation(
+        session,
+        video_id=video_id_val,
+        youtube_video_id=yt_video_id_val,
+        workspace_id=workspace_id,
+        draft_snapshots=draft_snapshots,
+    )
+
+    if workspace_id is None and draft_snapshots and not auto_scheduled:
         await send_drafts_alert(
-            channel_name=channel.display_name,
+            channel_name=channel_display_name,
             video_title=title,
-            youtube_video_id=video.youtube_video_id,
+            youtube_video_id=yt_video_id_val,
             drafts=[
                 TelegramDraftItem(
-                    tone=c.tone,
-                    rank_score=c.rank_score,
-                    text=c.text,
+                    tone=tone,
+                    rank_score=rank_score,
+                    text=text,
                 )
-                for c in saved_comments
+                for _, tone, rank_score, _, text in draft_snapshots
             ],
         )

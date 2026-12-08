@@ -1,6 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from app.db import async_session_factory
 from app.models import AppSettings, Channel, Comment, OAuthAccount, Video
 from app.services import draft_generation
+from app.services import youtube as youtube_service
 from app.services.oauth import encrypt_token
 from app.services.publishing import dispatch_due_comments
 from app.setup_admin import ensure_admin_user
@@ -33,11 +35,15 @@ async def test_automation_settings_defaults_and_update(client: AsyncClient) -> N
     assert data["reply_check_interval_seconds"] == 300
     assert data["publish_delay_seconds"] == 60
 
-    for setting in ("auto_reply_enabled", "auto_like_enabled"):
-        refused = await client.patch(
-            "/api/settings", headers={"X-CSRF-Token": csrf}, json={setting: True}
-        )
-        assert refused.status_code == 409
+    enabled = await client.patch(
+        "/api/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={"auto_reply_enabled": True, "auto_like_enabled": True},
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["auto_reply_enabled"] is True
+    assert enabled.json()["auto_like_enabled"] is True
+    assert (await client.get("/api/settings")).json()["auto_reply_enabled"] is True
 
     upd = await client.patch(
         "/api/settings",
@@ -58,7 +64,7 @@ async def test_automation_settings_defaults_and_update(client: AsyncClient) -> N
 
 
 @pytest.mark.asyncio
-async def test_generation_ignores_stale_automatic_write_settings(
+async def test_generation_runs_auto_like_and_auto_comment_only_when_publishing_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC)
@@ -78,7 +84,7 @@ async def test_generation_ignores_stale_automatic_write_settings(
                 encrypted_access_token=encrypt_token("tok"),
                 encrypted_refresh_token=encrypt_token("ref"),
                 token_expires_at=now.replace(year=now.year + 1),
-                publishing_enabled=True,
+                publishing_enabled=False,
             )
         )
         ch = Channel(
@@ -89,23 +95,34 @@ async def test_generation_ignores_stale_automatic_write_settings(
         session.add(ch)
         await session.flush()
 
-        video = Video(
+        v_off = Video(
             channel_id=ch.id,
-            youtube_video_id="vid_auto_1",
+            youtube_video_id="vid_auto_off",
             title="Kubernetes Autoscaling Deep Dive",
             description="Detailed walkthrough of HPA and KEDA.",
             processing_state="eligible",
             detected_at=now,
         )
-        session.add(video)
+        v_on = Video(
+            channel_id=ch.id,
+            youtube_video_id="vid_auto_on",
+            title="Kubernetes Pod Disruption Budgets Explained",
+            description="Production guide to PDBs and graceful drains.",
+            processing_state="eligible",
+            detected_at=now,
+        )
+        session.add_all([v_off, v_on])
         await session.commit()
-        video_id = video.id
+        v_off_id = v_off.id
+        v_on_id = v_on.id
 
-    monkeypatch.setattr(
-        draft_generation,
-        "generate_initial_drafts",
-        AsyncMock(
-            return_value={
+    draft_calls = 0
+
+    async def fake_generate_initial(*_args, **_kwargs):
+        nonlocal draft_calls
+        draft_calls += 1
+        if draft_calls == 1:
+            return {
                 "context": {
                     "topic": "Kubernetes autoscaling",
                     "content_style": "Technical tutorial",
@@ -136,27 +153,120 @@ async def test_generation_ignores_stale_automatic_write_settings(
                     },
                 ],
             }
-        ),
-    )
+        return {
+            "context": {
+                "topic": "Pod Disruption Budgets",
+                "content_style": "Infrastructure deep dive",
+                "key_points": ["PDBs", "Graceful node drains"],
+            },
+            "comments": [
+                {
+                    "type": "insightful",
+                    "text": (
+                        "Setting minAvailable carefully prevents rolling maintenance from "
+                        "evicting quorum replicas while stateful workloads remain healthy."
+                    ),
+                    "relevance": 90,
+                    "originality": 95,
+                    "engagement": 92,
+                    "naturalness": 94,
+                },
+                {
+                    "type": "curious",
+                    "text": (
+                        "Did voluntary eviction budgets stall upgrades when pods got "
+                        "stuck in terminating state across multiple zones?"
+                    ),
+                    "relevance": 96,
+                    "originality": 82,
+                    "engagement": 81,
+                    "naturalness": 84,
+                },
+            ],
+        }
+
+    monkeypatch.setattr(draft_generation, "generate_initial_drafts", fake_generate_initial)
     alert = AsyncMock(return_value=True)
-    post = AsyncMock()
+    rate = AsyncMock()
+    post = AsyncMock(return_value="yt_auto_posted_1")
+    monkeypatch.setattr(
+        draft_generation,
+        "request_replacement_drafts",
+        AsyncMock(return_value={"comments": []}),
+    )
     monkeypatch.setattr(draft_generation, "send_drafts_alert", alert)
+    monkeypatch.setattr(draft_generation, "rate_video", rate)
     monkeypatch.setattr("app.services.publishing.post_top_level_comment", post)
 
+    # With publishing disabled, opt-in flags must NOT rate or schedule.
     async with async_session_factory() as session:
-        await draft_generation.generate_drafts_for_video(session, video_id)
+        await draft_generation.generate_drafts_for_video(session, v_off_id)
         assert await dispatch_due_comments(session) == 0
     alert.assert_awaited_once()
+    rate.assert_not_awaited()
     post.assert_not_awaited()
 
     async with async_session_factory() as session:
-        comments = (
+        off_comments = (
             await session.execute(
-                select(Comment).where(Comment.video_id == video_id).order_by(Comment.id.asc())
+                select(Comment).where(Comment.video_id == v_off_id).order_by(Comment.id.asc())
             )
         ).scalars().all()
-        assert len(comments) == 2
-        assert all(c.state == "pending_review" and c.due_at is None for c in comments)
+        assert len(off_comments) == 2
+        assert all(c.state == "pending_review" and c.due_at is None for c in off_comments)
+
+    # Turn publishing ON -> generation likes video and schedules the top-ranked draft.
+    async with async_session_factory.begin() as session:
+        account = await session.scalar(select(OAuthAccount))
+        account.publishing_enabled = True
+
+    before = datetime.now(UTC)
+    async with async_session_factory() as session:
+        await draft_generation.generate_drafts_for_video(session, v_on_id)
+
+    rate.assert_awaited_once_with("tok", "vid_auto_on", rating="like")
+    assert alert.await_count == 1  # No extra draft review alert once auto-scheduled
+
+    async with async_session_factory() as session:
+        on_comments = (
+            await session.execute(
+                select(Comment)
+                .where(Comment.video_id == v_on_id)
+                .order_by(Comment.rank_score.desc())
+            )
+        ).scalars().all()
+        assert len(on_comments) == 2
+        best, other = on_comments
+        assert best.state == "scheduled"
+        assert best.confirmed_text == best.text
+        assert best.posting_channel_id == "UC_OUR_AUTO"
+        assert before + timedelta(seconds=40) <= best.due_at <= datetime.now(UTC) + timedelta(
+            seconds=60
+        )
+        assert other.state == "superseded"
+
+    # Dispatch when due posts the auto-scheduled comment to YouTube.
+    async with async_session_factory.begin() as session:
+        best_row = await session.get(Comment, best.id)
+        best_row.due_at = now - timedelta(seconds=5)
+    async with async_session_factory() as session:
+        assert await dispatch_due_comments(session) == 1
+    post.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rate_video_calls_youtube_endpoint() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        await youtube_service.rate_video(
+            "tok-rate", "vid_rate_1", rating="like", client=mock_client
+        )
+    assert calls == ["https://www.googleapis.com/youtube/v3/videos/rate?id=vid_rate_1&rating=like"]
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/app-shell";
+import { ServiceWorker } from "@/components/service-worker";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -16,7 +17,12 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "YouTube Visibility Engine",
   description: "A workspace for YouTube channel monitoring and comment review",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "Visibility Engine", statusBarStyle: "default" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
+
+export const viewport: Viewport = { themeColor: "#dc2626" };
 
 const themeInitScript = `
 try {
@@ -39,6 +45,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+        <ServiceWorker />
         <AppShell>{children}</AppShell>
       </body>
     </html>

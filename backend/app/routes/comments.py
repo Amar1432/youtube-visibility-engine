@@ -197,6 +197,52 @@ async def list_comment_groups(
     return groups
 
 
+@router.post("/clear")
+async def clear_review_queue(
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, int]:
+    """Reject pending and approved drafts without changing sends or history."""
+    await lock_publish_scope(db, workspace_id)
+    video_ids = list((await db.scalars(
+        select(Comment.video_id)
+        .where(
+            Comment.workspace_id == workspace_id,
+            Comment.state.in_(("pending_review", "approved")),
+        )
+        .distinct()
+        .order_by(Comment.video_id)
+    )).all())
+    cleared = 0
+    for video_id in video_ids:
+        work = await lock_video_state(db, video_id, workspace_id)
+        if work is None:
+            continue
+        result = await db.execute(
+            update(Comment)
+            .where(
+                Comment.workspace_id == workspace_id,
+                Comment.video_id == video_id,
+                Comment.state.in_(("pending_review", "approved")),
+            )
+            .values(state="rejected")
+            .returning(Comment.id)
+        )
+        rejected = len(result.all())
+        cleared += rejected
+        if rejected and not await db.scalar(
+            select(Comment.id).where(
+                Comment.workspace_id == workspace_id,
+                Comment.video_id == video_id,
+                Comment.state.in_(_ACTIVE_QUEUE_STATES),
+            ).limit(1)
+        ):
+            work.processing_state = "skipped"
+            work.status_reason = "All draft alternatives rejected"
+    await db.commit()
+    return {"cleared": cleared}
+
+
 @router.get("/report", response_model=CommentReportResponse)
 async def comment_report(
     workspace_id: WorkspaceRead,

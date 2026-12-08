@@ -76,8 +76,8 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             reply_polling_enabled=app_settings.reply_polling_enabled,
             reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
             publish_delay_seconds=app_settings.publish_delay_seconds,
-            auto_reply_enabled=False,
-            auto_like_enabled=False,
+            auto_reply_enabled=app_settings.auto_reply_enabled,
+            auto_like_enabled=app_settings.auto_like_enabled,
             comment_language=app_settings.comment_language,
             suggested_comment_count=app_settings.suggested_comment_count,
             custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -99,8 +99,8 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         reply_polling_enabled=app_settings.reply_polling_enabled,
         reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
         publish_delay_seconds=app_settings.publish_delay_seconds,
-        auto_reply_enabled=False,
-        auto_like_enabled=False,
+        auto_reply_enabled=app_settings.auto_reply_enabled,
+        auto_like_enabled=app_settings.auto_like_enabled,
         comment_language=app_settings.comment_language,
         suggested_comment_count=app_settings.suggested_comment_count,
         custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -125,9 +125,7 @@ async def update_settings_state(
     workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettingsResponse:
-    """Update publishing, generation, and reply polling settings."""
-    if payload.auto_reply_enabled or payload.auto_like_enabled:
-        raise HTTPException(status_code=409, detail="Automatic YouTube writes are unavailable")
+    """Update publishing, generation, automation, and reply polling settings."""
     app_settings = await get_or_create_app_settings(db, workspace_id)
 
     if payload.publishing_enabled is not None:
@@ -153,6 +151,10 @@ async def update_settings_state(
         app_settings.reply_check_interval_seconds = payload.reply_check_interval_seconds
     if payload.publish_delay_seconds is not None:
         app_settings.publish_delay_seconds = payload.publish_delay_seconds
+    if payload.auto_reply_enabled is not None:
+        app_settings.auto_reply_enabled = payload.auto_reply_enabled
+    if payload.auto_like_enabled is not None:
+        app_settings.auto_like_enabled = payload.auto_like_enabled
     if payload.comment_language is not None:
         app_settings.comment_language = payload.comment_language
     if payload.suggested_comment_count is not None:

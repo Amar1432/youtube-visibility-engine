@@ -34,6 +34,12 @@ export function AutomationSettingsCard({
   const [delaySeconds, setDelaySeconds] = useState<number>(
     initialSettings?.publish_delay_seconds ?? 60,
   );
+  const [autoComment, setAutoComment] = useState<boolean>(
+    initialSettings?.auto_reply_enabled ?? false,
+  );
+  const [autoLike, setAutoLike] = useState<boolean>(
+    initialSettings?.auto_like_enabled ?? false,
+  );
   const [commentLanguage, setCommentLanguage] = useState<
     "english" | "hindi" | "hinglish"
   >(initialSettings?.comment_language ?? "english");
@@ -54,6 +60,8 @@ export function AutomationSettingsCard({
     setPollingEnabled(res.reply_polling_enabled);
     setPollSeconds(res.reply_check_interval_seconds);
     setDelaySeconds(res.publish_delay_seconds);
+    setAutoComment(Boolean(res.auto_reply_enabled));
+    setAutoLike(Boolean(res.auto_like_enabled));
     setCommentLanguage(res.comment_language);
     setSuggestedCount(res.suggested_comment_count ?? 5);
     setPromptText(
@@ -97,6 +105,8 @@ export function AutomationSettingsCard({
             Math.min(86400, pollSeconds),
           ),
           publish_delay_seconds: Math.max(30, Math.min(300, delaySeconds)),
+          auto_reply_enabled: autoComment,
+          auto_like_enabled: autoLike,
           comment_language: commentLanguage,
           suggested_comment_count: Math.max(1, Math.min(5, suggestedCount)),
           custom_generation_prompt: customPromptPayload,
@@ -166,6 +176,12 @@ export function AutomationSettingsCard({
       {savedMsg && (
         <p className="text-xs text-emerald-700 dark:text-emerald-300">
           {savedMsg}
+        </p>
+      )}
+      {!settings?.publishing_enabled && (autoComment || autoLike) && (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Auto-comment and auto-like only execute while a YouTube account is connected and
+          Publishing is enabled in Settings.
         </p>
       )}
 
@@ -266,7 +282,7 @@ export function AutomationSettingsCard({
         </div>
       </div>
 
-      <div>
+      <div className="grid gap-3 md:grid-cols-3">
         <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
           <input
             type="checkbox"
@@ -278,6 +294,36 @@ export function AutomationSettingsCard({
             <span className="block font-medium">Enable comment polling</span>
             <span className="text-xs text-muted">
               Uncheck to disable automatic background YouTube reply polling.
+            </span>
+          </div>
+        </label>
+
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
+          <input
+            type="checkbox"
+            checked={autoComment}
+            onChange={(e) => setAutoComment(e.target.checked)}
+            className="mt-0.5 size-4 accent-primary"
+          />
+          <div className="text-[13px]">
+            <span className="block font-medium">Auto-comment on new videos</span>
+            <span className="text-xs text-muted">
+              Disabled by default. Automatically schedules the highest-ranked draft on new videos.
+            </span>
+          </div>
+        </label>
+
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
+          <input
+            type="checkbox"
+            checked={autoLike}
+            onChange={(e) => setAutoLike(e.target.checked)}
+            className="mt-0.5 size-4 accent-primary"
+          />
+          <div className="text-[13px]">
+            <span className="block font-medium">Auto-like new videos</span>
+            <span className="text-xs text-muted">
+              Disabled by default. Automatically likes newly processed videos on YouTube.
             </span>
           </div>
         </label>

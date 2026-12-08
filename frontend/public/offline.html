@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#dc2626">
+  <title>Offline | Visibility Engine</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: light-dark(#f9fafb, #09090b); color: light-dark(#09090b, #fafafa); }
+    main { max-width: 28rem; padding: 2rem; }
+    .mark { width: 2.5rem; height: .3rem; border-radius: 1rem; background: #dc2626; }
+    h1 { font-size: 2rem; letter-spacing: -.04em; margin: 1.5rem 0 .75rem; }
+    p { line-height: 1.6; color: light-dark(#52525b, #a1a1aa); }
+    button { margin-top: 1rem; border: 0; border-radius: .5rem; padding: .75rem 1rem; background: #dc2626; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark"></div>
+    <h1>You’re offline</h1>
+    <p>Reconnect to access your workspace, review drafts, and manage publishing.</p>
+    <button type="button" onclick="window.location.reload()">Try again</button>
+  </main>
+</body>
+</html>

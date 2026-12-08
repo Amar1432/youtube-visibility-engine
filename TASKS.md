@@ -9,6 +9,9 @@ The [SaaS scope](SAAS_PRD.md) is approved (including S7 single-superadmin govern
 - Blockers: S6.3 live multi-user acceptance requires configuring `SMTP_*` and `SUPPORT_CONTACT`, resolving the two historical `posted` rows on legacy `video_id = 4` before `migrate_legacy_workspace`, and supplying a second consenting test account/bot and controlled test video.
 - Next step: Configure `SMTP_*` and `SUPPORT_CONTACT` on `youtube-admin`, verify WebSub lease renewal and pending-work restart, reconcile legacy `video_id = 4` to migrate `admin` into a workspace, and run S6.3 live two-user acceptance before setting `REGISTRATION_ENABLED=true`.
 - Landing page: `/welcome` is a public static page with workspace sign-in. Frontend lint and static export passed. Browser visual verification remains open because the browser access host was unavailable.
+- PWA: Install metadata, app icons and a connection-only offline fallback are included in the static frontend; workspace and API data are not cached.
+- Approval queue: Clear queue rejects pending and approved drafts across the workspace after confirmation; scheduled sends and history remain available.
+- Local backend verification: 101 tests passed; `test_generation_runs_auto_like_and_auto_comment_only_when_publishing_enabled` fails because the expected auto-like call is not made. Frontend lint/build and backend Ruff passed.
 
 ## Milestone 1 — Backend foundation and admin access
 
