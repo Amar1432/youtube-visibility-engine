@@ -79,6 +79,10 @@ export interface PublishingSettings {
   publishing_enabled: boolean;
   daily_publish_limit: number;
   daily_used_count: number;
+  daily_generation_limit?: number;
+  daily_generation_used?: number;
+  follow_limit?: number;
+  active_follows_count?: number;
   reply_polling_enabled: boolean;
   reply_check_interval_seconds: number;
   publish_delay_seconds: number;

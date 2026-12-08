@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Check, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { apiFetch, PublishingSettings } from "@/lib/api";
 import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
+import { cn } from "@/lib/utils";
 
 const LANGUAGE_OPTIONS: Array<{
   value: "english" | "hindi" | "hinglish";
@@ -112,6 +114,13 @@ export function AutomationSettingsCard({
     }
   }
 
+  function handleDiscard() {
+    if (!settings) return;
+    syncFromResponse(settings);
+    setError(null);
+    setSavedMsg(null);
+  }
+
   function handleResetPrompt() {
     if (!settings?.default_generation_prompt) return;
     setPromptText(settings.default_generation_prompt);
@@ -124,20 +133,29 @@ export function AutomationSettingsCard({
 
   return (
     <Card className="p-4 space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold">
-            Drafts, Publishing &amp; Reply Polling
-          </h2>
-          <p className="text-[13px] text-muted">
-            Set the draft language and prompt, publish delay, and reply polling interval.
-          </p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
+            <SlidersHorizontal className="h-4 w-4" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold">
+              Drafts, Publishing &amp; Reply Polling
+            </h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Set draft language, prompt rules, publish delays, and reply polling intervals.
+            </p>
+          </div>
         </div>
         {settings && (
           <Badge tone={settings.publishing_enabled ? "success" : "neutral"}>
-            {settings.publishing_enabled
-              ? "Publishing ON"
-              : "Publishing OFF"}
+            <span
+              className={cn(
+                "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                settings.publishing_enabled ? "bg-emerald-500" : "bg-zinc-400",
+              )}
+            />
+            {settings.publishing_enabled ? "Publishing ON" : "Publishing OFF"}
           </Badge>
         )}
       </div>
@@ -151,7 +169,7 @@ export function AutomationSettingsCard({
         </p>
       )}
 
-      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3.5 border-t border-border pt-3.5 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label htmlFor="comment-language" className="mb-1 text-muted">
             Comment language
@@ -172,7 +190,7 @@ export function AutomationSettingsCard({
             ))}
           </Select>
           <p className="mt-1 text-xs text-muted">
-            Applies to new drafts and regenerated comments.
+            Applies to new drafts &amp; regenerated comments.
           </p>
         </div>
 
@@ -194,27 +212,33 @@ export function AutomationSettingsCard({
             }}
           />
           <p className="mt-1 text-xs text-muted">
-            Maximum draft suggestions generated per video (max 5).
+            Max suggestions generated per video (max 5).
           </p>
         </div>
 
         <div>
           <Label htmlFor="reply-poll-interval" className="mb-1 text-muted">
-            Reply polling interval (60–86400s)
+            Reply polling interval (60–86,400s)
           </Label>
-          <Input
-            id="reply-poll-interval"
-            type="number"
-            min={60}
-            max={86400}
-            disabled={!pollingEnabled}
-            value={pollSeconds}
-            onChange={(e) => setPollSeconds(Number(e.target.value) || 300)}
-          />
+          <div className="relative">
+            <Input
+              id="reply-poll-interval"
+              type="number"
+              min={60}
+              max={86400}
+              disabled={!pollingEnabled}
+              value={pollSeconds}
+              onChange={(e) => setPollSeconds(Number(e.target.value) || 300)}
+              className="pr-7"
+            />
+            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
+              s
+            </span>
+          </div>
           <p className="mt-1 text-xs text-muted">
             {pollingEnabled
               ? "Default 300s (5 min). 1 batched API call per 50 comments."
-              : "Background polling is disabled; manual Check Replies still works."}
+              : "Background polling disabled; manual Check Replies still works."}
           </p>
         </div>
 
@@ -222,22 +246,28 @@ export function AutomationSettingsCard({
           <Label htmlFor="publish-delay" className="mb-1 text-muted">
             Publish delay (30–300s)
           </Label>
-          <Input
-            id="publish-delay"
-            type="number"
-            min={30}
-            max={300}
-            value={delaySeconds}
-            onChange={(e) => setDelaySeconds(Number(e.target.value) || 60)}
-          />
+          <div className="relative">
+            <Input
+              id="publish-delay"
+              type="number"
+              min={30}
+              max={300}
+              value={delaySeconds}
+              onChange={(e) => setDelaySeconds(Number(e.target.value) || 60)}
+              className="pr-7"
+            />
+            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
+              s
+            </span>
+          </div>
           <p className="mt-1 text-xs text-muted">
-            Delay between confirming Publish and sending the comment to YouTube.
+            Delay between confirming Publish and YouTube post.
           </p>
         </div>
       </div>
 
       <div>
-        <label className="flex items-start gap-2.5 rounded-md border border-border p-3 cursor-pointer">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
           <input
             type="checkbox"
             checked={pollingEnabled}
@@ -245,7 +275,7 @@ export function AutomationSettingsCard({
             className="mt-0.5 size-4 accent-primary"
           />
           <div className="text-[13px]">
-            <span className="font-medium block">Enable comment polling</span>
+            <span className="block font-medium">Enable comment polling</span>
             <span className="text-xs text-muted">
               Uncheck to disable automatic background YouTube reply polling.
             </span>
@@ -266,27 +296,35 @@ export function AutomationSettingsCard({
             disabled={!isCustomPromptActive || busy}
             onClick={handleResetPrompt}
           >
+            <RotateCcw className="h-3 w-3" />
             Reset to Default
           </Button>
         </div>
         <Textarea
           id="comment-generation-prompt"
-          rows={7}
+          rows={5}
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           className="font-mono text-xs"
           placeholder="System prompt for comment generation..."
         />
         <p className="text-xs text-muted">
-          Keep the JSON output structure (&quot;context&quot; and
-          &quot;comments&quot;). The selected language requirement is appended
-          automatically.
+          Keep JSON output structure with &apos;context&apos; and &apos;comments&apos;. Selected language is appended automatically.
         </p>
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button disabled={busy} onClick={handleSave}>
+          <Check className="h-3.5 w-3.5" />
           {busy ? "Saving..." : "Save Control Panel Settings"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || !settings}
+          onClick={handleDiscard}
+        >
+          Discard
         </Button>
       </div>
     </Card>

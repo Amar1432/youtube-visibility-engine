@@ -217,6 +217,10 @@ class SettingsResponse(BaseModel):
     publishing_enabled: bool
     daily_publish_limit: int
     daily_used_count: int
+    daily_generation_limit: int = 30
+    daily_generation_used: int = 0
+    follow_limit: int = 20
+    active_follows_count: int = 0
     reply_polling_enabled: bool
     reply_check_interval_seconds: int
     publish_delay_seconds: int

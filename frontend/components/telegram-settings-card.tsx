@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Badge, Button, Card, Input } from "@/components/ui";
+import { Send } from "lucide-react";
+import { Badge, Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch, type TelegramSettings } from "@/lib/api";
-import { formatKolkataDateTime } from "@/lib/utils";
+import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 const endpoint = "/api/settings/telegram";
 
@@ -21,7 +22,11 @@ interface Pairing {
   expires_at: string;
 }
 
-export function TelegramSettingsCard() {
+export function TelegramSettingsCard({
+  onStatusChange,
+}: {
+  onStatusChange?: (status: TelegramSettings["status"]) => void;
+}) {
   const [settings, setSettings] = useState<TelegramSettings | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,12 +36,20 @@ export function TelegramSettingsCard() {
   useEffect(() => {
     const controller = new AbortController();
     apiFetch<TelegramSettings>(endpoint, { signal: controller.signal })
-      .then(setSettings)
+      .then((res) => {
+        setSettings(res);
+        onStatusChange?.(res.status);
+      })
       .catch(() => {
         if (!controller.signal.aborted) setError("Could not load Telegram settings.");
       });
     return () => controller.abort();
-  }, []);
+  }, [onStatusChange]);
+
+  function applySettings(next: TelegramSettings) {
+    setSettings(next);
+    onStatusChange?.(next.status);
+  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -53,7 +66,7 @@ export function TelegramSettingsCard() {
 
   async function refresh() {
     const current = await apiFetch<TelegramSettings>(endpoint);
-    setSettings(current);
+    applySettings(current);
     if (current.status !== "pairing") setPairing(null);
   }
 
@@ -68,7 +81,7 @@ export function TelegramSettingsCard() {
         body: JSON.stringify({ token }),
       });
       setPairing(null);
-      setSettings(result);
+      applySettings(result);
     });
   }
 
@@ -86,7 +99,7 @@ export function TelegramSettingsCard() {
         method: "POST",
         body: JSON.stringify({ pairing_id: settings?.pairing_id }),
       });
-      setSettings(result);
+      applySettings(result);
       setPairing(null);
     });
   }
@@ -102,14 +115,14 @@ export function TelegramSettingsCard() {
           [key]: checked,
         }),
       });
-      setSettings(result);
+      applySettings(result);
     });
   }
 
   function testAlert() {
     void run(async () => {
       const result = await apiFetch<TelegramSettings>(endpoint + "/test", { method: "POST" });
-      setSettings(result);
+      applySettings(result);
       if (!result.last_error) setFeedback("Test alert sent.");
     });
   }
@@ -118,16 +131,32 @@ export function TelegramSettingsCard() {
     void run(async () => {
       const result = await apiFetch<TelegramSettings>(endpoint, { method: "DELETE" });
       setPairing(null);
-      setSettings(result);
+      applySettings(result);
     });
   }
 
   return (
     <Card id="telegram-alerts" className="space-y-3.5 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold">Telegram alerts</h2>
+        <div className="flex items-start gap-3">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
+            <Send className="h-3.5 w-3.5" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold">Telegram Alerts</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Connect a dedicated bot through BotFather to receive review notifications and draft alerts.
+            </p>
+          </div>
+        </div>
         {settings && (
           <Badge tone={settings.status === "connected" ? "success" : "neutral"}>
+            <span
+              className={cn(
+                "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                settings.status === "connected" ? "bg-emerald-500" : "bg-zinc-400",
+              )}
+            />
             {labels[settings.status]}
           </Badge>
         )}
@@ -138,22 +167,19 @@ export function TelegramSettingsCard() {
           {error || settings?.last_error}
         </p>
       )}
-      {feedback && <p role="status" className="text-xs text-muted">{feedback}</p>}
+      {feedback && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{feedback}</p>}
       {!settings && !error && <p role="status" className="text-[13px] text-muted">Loading Telegram settings…</p>}
       {!settings && error && (
-        <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>Try again</Button>
+        <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>
+          Try again
+        </Button>
       )}
 
       {settings && (
-        <form onSubmit={connect} className="space-y-2">
-          <label htmlFor="telegram-bot-token" className="block text-xs font-medium">
+        <form onSubmit={connect} className="space-y-2 border-t border-border pt-3.5">
+          <Label htmlFor="telegram-bot-token">
             {settings.bot_username ? "Replace or rotate bot token" : "BotFather token"}
-          </label>
-          <p id="telegram-token-help" className="text-xs text-muted">
-            {settings.bot_username
-              ? "Replacing the token requires pairing the chat again."
-              : "Create a dedicated bot with BotFather to connect a private chat."}
-          </p>
+          </Label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="telegram-bot-token"
@@ -161,14 +187,21 @@ export function TelegramSettingsCard() {
               name="bot-token"
               type="password"
               autoComplete="off"
+              placeholder="Enter BotFather API token (e.g., 123456:ABC-DEF...)"
               maxLength={128}
               required
               disabled={busy}
             />
-            <Button type="submit" className="shrink-0" disabled={busy}>
+            <Button type="submit" variant="secondary" className="shrink-0" disabled={busy}>
+              <Send className="h-3.5 w-3.5" />
               {settings.bot_username ? "Replace token" : "Connect bot"}
             </Button>
           </div>
+          <p id="telegram-token-help" className="text-xs text-muted">
+            {settings.bot_username
+              ? "Replacing the token requires pairing the private chat again."
+              : "1. Message @BotFather on Telegram  2. Send /newbot  3. Paste the bot token here to link."}
+          </p>
         </form>
       )}
 
@@ -200,7 +233,9 @@ export function TelegramSettingsCard() {
               <p className="text-[13px]">
                 Confirm {settings.chat_label} (chat {settings.chat_id}) to allow alerts.
               </p>
-              <Button size="sm" onClick={confirmChat} disabled={busy}>Confirm private chat</Button>
+              <Button size="sm" onClick={confirmChat} disabled={busy}>
+                Confirm private chat
+              </Button>
             </div>
           )}
 
@@ -212,30 +247,46 @@ export function TelegramSettingsCard() {
               <fieldset className="flex flex-wrap gap-4" disabled={busy}>
                 <legend className="mb-1.5 text-xs font-medium">Notifications</legend>
                 <label className="flex items-center gap-2 text-[13px]">
-                  <input type="checkbox" className="size-4 accent-primary" checked={settings.draft_alerts}
-                    onChange={(event) => savePreferences("draft_alerts", event.target.checked)} />
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={settings.draft_alerts}
+                    onChange={(event) => savePreferences("draft_alerts", event.target.checked)}
+                  />
                   Draft-ready alerts
                 </label>
                 <label className="flex items-center gap-2 text-[13px]">
-                  <input type="checkbox" className="size-4 accent-primary" checked={settings.reply_alerts}
-                    onChange={(event) => savePreferences("reply_alerts", event.target.checked)} />
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={settings.reply_alerts}
+                    onChange={(event) => savePreferences("reply_alerts", event.target.checked)}
+                  />
                   Reply alerts
                 </label>
               </fieldset>
-              <Button variant="outline" size="sm" onClick={testAlert} disabled={busy}>Send test alert</Button>
+              <Button variant="outline" size="sm" onClick={testAlert} disabled={busy}>
+                Send test alert
+              </Button>
             </div>
           )}
 
           <div className="flex flex-wrap gap-1.5">
             {settings.status === "pairing" && (
-              <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>Check for chat</Button>
+              <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>
+                Check for chat
+              </Button>
             )}
             <Button variant="outline" size="sm" onClick={startPairing} disabled={busy}>
               {settings.status === "connected"
                 ? "Change private chat"
-                : settings.status === "unpaired" ? "Generate pairing code" : "Generate new code"}
+                : settings.status === "unpaired"
+                  ? "Generate pairing code"
+                  : "Generate new code"}
             </Button>
-            <Button variant="danger" size="sm" onClick={disconnect} disabled={busy}>Disconnect bot</Button>
+            <Button variant="danger" size="sm" onClick={disconnect} disabled={busy}>
+              Disconnect bot
+            </Button>
           </div>
         </div>
       )}

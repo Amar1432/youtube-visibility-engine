@@ -1,14 +1,16 @@
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import WorkspaceRead, WorkspaceWrite
 from app.db import get_db
 from app.jobs import reschedule_reply_checker
-from app.models import OAuthAccount
+from app.models import Channel, OAuthAccount, Workspace, WorkspaceFollow
 from app.schemas import SettingsResponse, SettingsUpdateRequest
 from app.services.app_settings import get_or_create_app_settings
 from app.services.limits import get_workspace_limits
@@ -25,6 +27,37 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -> SettingsResponse:
     app_settings = await get_or_create_app_settings(db, workspace_id)
     _, ws_limits = await get_workspace_limits(db, workspace_id)
+    local_day = datetime.now(UTC).astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if workspace_id is None:
+        gen_used = 0
+        follows_count = int(
+            (
+                await db.scalar(
+                    select(func.count()).select_from(Channel).where(Channel.is_active.is_(True))
+                )
+            )
+            or 0
+        )
+    else:
+        workspace = await db.get(Workspace, workspace_id)
+        gen_used = (
+            workspace.generation_attempts
+            if workspace is not None and workspace.generation_day == local_day
+            else 0
+        )
+        follows_count = int(
+            (
+                await db.scalar(
+                    select(func.count())
+                    .select_from(WorkspaceFollow)
+                    .where(
+                        WorkspaceFollow.workspace_id == workspace_id,
+                        WorkspaceFollow.is_active.is_(True),
+                    )
+                )
+            )
+            or 0
+        )
     account = await db.scalar(
         select(OAuthAccount).where(OAuthAccount.workspace_id == workspace_id).limit(1)
     )
@@ -36,6 +69,10 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             publishing_enabled=False,
             daily_publish_limit=ws_limits.daily_publish_limit,
             daily_used_count=0,
+            daily_generation_limit=ws_limits.daily_generation_limit,
+            daily_generation_used=gen_used,
+            follow_limit=ws_limits.follow_limit,
+            active_follows_count=follows_count,
             reply_polling_enabled=app_settings.reply_polling_enabled,
             reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
             publish_delay_seconds=app_settings.publish_delay_seconds,
@@ -55,6 +92,10 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         publishing_enabled=account.publishing_enabled,
         daily_publish_limit=ws_limits.daily_publish_limit,
         daily_used_count=used,
+        daily_generation_limit=ws_limits.daily_generation_limit,
+        daily_generation_used=gen_used,
+        follow_limit=ws_limits.follow_limit,
+        active_follows_count=follows_count,
         reply_polling_enabled=app_settings.reply_polling_enabled,
         reply_check_interval_seconds=app_settings.reply_check_interval_seconds,
         publish_delay_seconds=app_settings.publish_delay_seconds,
