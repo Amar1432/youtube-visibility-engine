@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -396,4 +397,216 @@ async def fetch_comment_replies(
             if parsed:
                 results[thread_id] = parsed
 
+    return results
+
+
+@dataclass(slots=True)
+class InboxThreadInfo:
+    """Normalized top-level viewer comment thread for a creator's own channel."""
+
+    youtube_comment_id: str
+    youtube_video_id: str
+    author_display_name: str
+    author_channel_id: str | None
+    text: str
+    like_count: int
+    total_reply_count: int
+    published_at: datetime | None
+    replies: list[CommentReplyInfo]
+
+
+@dataclass(slots=True)
+class InboxVideoInfo:
+    """Normalized metadata for a creator's own video shown in Comment Inbox."""
+
+    youtube_video_id: str
+    title: str
+    published_at: datetime | None
+    view_count: int | None
+    comment_count: int | None
+    duration: str | None
+
+
+_ISO_DURATION_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+
+
+def parse_iso8601_duration(value: str | None) -> str | None:
+    """Format an ISO 8601 YouTube duration (e.g. 'PT11M42S') into '11:42' or '1:02:05'."""
+    if not value:
+        return None
+    match = _ISO_DURATION_RE.match(value.strip().upper())
+    if not match:
+        return None
+    hours = int(match.group(1) or 0)
+    minutes = int(match.group(2) or 0)
+    seconds = int(match.group(3) or 0)
+    if hours > 0:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
+
+
+async def _youtube_authorized_get(
+    path: str,
+    params: dict[str, str | int],
+    *,
+    access_token: str | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> httpx.Response:
+    settings = get_settings()
+    base = settings.youtube_api_base_url.rstrip("/")
+    headers: dict[str, str] = {}
+    query = dict(params)
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    else:
+        api_key = settings.youtube_api_key.strip()
+        if not api_key:
+            raise YouTubeAPIError("YOUTUBE_API_KEY is not configured")
+        query["key"] = api_key
+
+    url = f"{base}/{path.lstrip('/')}"
+    try:
+        if client is not None:
+            resp = await client.get(url, headers=headers, params=query, timeout=15.0)
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as owned_client:
+                resp = await owned_client.get(url, headers=headers, params=query)
+    except httpx.HTTPError as exc:
+        raise YouTubeTransientError(f"YouTube API network error: {exc}") from exc
+
+    if resp.status_code == 401 and access_token:
+        raise YouTubePublishError("auth_expired", "YouTube authorization expired or revoked")
+    if resp.status_code == 429 or resp.status_code >= 500:
+        raise YouTubeTransientError(f"YouTube API temporary error: HTTP {resp.status_code}")
+    if resp.status_code >= 400:
+        raise YouTubeAPIError(f"YouTube API rejected request: HTTP {resp.status_code}")
+    return resp
+
+
+async def fetch_channel_comment_threads(
+    channel_id: str,
+    *,
+    access_token: str | None = None,
+    max_results: int = 50,
+    client: httpx.AsyncClient | None = None,
+) -> list[InboxThreadInfo]:
+    """Fetch recent comment threads across a channel's own videos."""
+    resp = await _youtube_authorized_get(
+        "commentThreads",
+        {
+            "part": "snippet,replies",
+            "allThreadsRelatedToChannelId": channel_id,
+            "order": "time",
+            "textFormat": "plainText",
+            "maxResults": max(1, min(100, max_results)),
+        },
+        access_token=access_token,
+        client=client,
+    )
+
+    items = resp.json().get("items") or []
+    threads: list[InboxThreadInfo] = []
+    for thread in items:
+        snippet = thread.get("snippet") or {}
+        top_comment = snippet.get("topLevelComment") or {}
+        top_snippet = top_comment.get("snippet") or {}
+        youtube_comment_id = str(top_comment.get("id") or thread.get("id") or "").strip()
+        youtube_video_id = str(snippet.get("videoId") or top_snippet.get("videoId") or "").strip()
+        text = str(top_snippet.get("textOriginal") or top_snippet.get("textDisplay") or "").strip()
+        if not youtube_comment_id or not youtube_video_id or not text:
+            continue
+
+        author_channel_obj = top_snippet.get("authorChannelId") or {}
+        author_channel_id = (
+            author_channel_obj.get("value") if isinstance(author_channel_obj, dict) else None
+        )
+        # Skip the creator's own top-level comments on their own videos.
+        if author_channel_id and author_channel_id == channel_id:
+            continue
+
+        published_raw = top_snippet.get("publishedAt")
+        total_count = int(snippet.get("totalReplyCount") or 0)
+        raw_replies = (thread.get("replies") or {}).get("comments") or []
+
+        if total_count > len(raw_replies):
+            try:
+                full_resp = await _youtube_authorized_get(
+                    "comments",
+                    {
+                        "part": "snippet",
+                        "parentId": youtube_comment_id,
+                        "textFormat": "plainText",
+                        "maxResults": 50,
+                    },
+                    access_token=access_token,
+                    client=client,
+                )
+                raw_replies = full_resp.json().get("items") or raw_replies
+            except YouTubeAPIError:
+                pass
+
+        parsed_replies = [
+            parsed
+            for reply_item in raw_replies
+            if (parsed := _parse_reply_item(reply_item)) is not None
+        ]
+        threads.append(
+            InboxThreadInfo(
+                youtube_comment_id=youtube_comment_id,
+                youtube_video_id=youtube_video_id,
+                author_display_name=str(top_snippet.get("authorDisplayName") or "YouTube viewer"),
+                author_channel_id=author_channel_id,
+                text=text,
+                like_count=max(0, int(top_snippet.get("likeCount") or 0)),
+                total_reply_count=max(total_count, len(parsed_replies)),
+                published_at=_parse_iso_datetime(published_raw) if published_raw else None,
+                replies=parsed_replies,
+            )
+        )
+    return threads
+
+
+async def fetch_videos_metadata_batch(
+    youtube_video_ids: list[str],
+    *,
+    access_token: str | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> dict[str, InboxVideoInfo]:
+    """Batch-fetch snippet, statistics, and duration metadata for video IDs."""
+    unique_ids = list(
+        dict.fromkeys(vid.strip() for vid in youtube_video_ids if vid and vid.strip())
+    )
+    if not unique_ids:
+        return {}
+
+    results: dict[str, InboxVideoInfo] = {}
+    for i in range(0, len(unique_ids), 50):
+        batch = unique_ids[i : i + 50]
+        resp = await _youtube_authorized_get(
+            "videos",
+            {
+                "part": "snippet,statistics,contentDetails",
+                "id": ",".join(batch),
+            },
+            access_token=access_token,
+            client=client,
+        )
+        for item in resp.json().get("items") or []:
+            vid = str(item.get("id") or "").strip()
+            if not vid:
+                continue
+            snippet = item.get("snippet") or {}
+            stats = item.get("statistics") or {}
+            details = item.get("contentDetails") or {}
+            published_raw = snippet.get("publishedAt")
+            raw_views = stats.get("viewCount")
+            raw_comments = stats.get("commentCount")
+            results[vid] = InboxVideoInfo(
+                youtube_video_id=vid,
+                title=str(snippet.get("title") or vid),
+                published_at=_parse_iso_datetime(published_raw) if published_raw else None,
+                view_count=int(raw_views) if raw_views is not None else None,
+                comment_count=int(raw_comments) if raw_comments is not None else None,
+                duration=parse_iso8601_duration(details.get("duration")),
+            )
     return results

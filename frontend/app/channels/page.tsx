@@ -1,8 +1,25 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Link2, Play, Plus, Search } from "lucide-react";
-import { apiFetch, Channel, PublishingSettings } from "@/lib/api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  Link2,
+  Play,
+  Plus,
+  Search,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  apiFetch,
+  BulkChannelUploadResponse,
+  Channel,
+  fetchSampleChannelsCsv,
+  PublishingSettings,
+} from "@/lib/api";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
@@ -35,6 +52,14 @@ export default function ChannelsPage() {
   const [displayName, setDisplayName] = useState("");
   const [category, setCategory] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [addMode, setAddMode] = useState<"single" | "bulk">("single");
+  const [csvFileName, setCsvFileName] = useState<string | null>(null);
+  const [csvText, setCsvText] = useState<string>("");
+  const [uploadingCsv, setUploadingCsv] = useState(false);
+  const [downloadingSample, setDownloadingSample] = useState(false);
+  const [bulkResult, setBulkResult] = useState<BulkChannelUploadResponse | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterBy, setFilterBy] = useState("all");
@@ -69,6 +94,7 @@ export default function ChannelsPage() {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setBulkResult(null);
     try {
       const created = await apiFetch<Channel>("/api/channels", {
         method: "POST",
@@ -79,6 +105,14 @@ export default function ChannelsPage() {
         }),
       });
       setChannels((prev) => [created, ...prev]);
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              active_follows_count: (prev.active_follows_count ?? channels.length) + 1,
+            }
+          : prev,
+      );
       setChannelId("");
       setDisplayName("");
       setCategory("");
@@ -86,6 +120,82 @@ export default function ChannelsPage() {
       setError(err instanceof Error ? err.message : "Failed to add channel");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadSampleCsv() {
+    setDownloadingSample(true);
+    setError(null);
+    try {
+      const csvContent = await fetchSampleChannelsCsv();
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "channels-sample.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download sample CSV");
+    } finally {
+      setDownloadingSample(false);
+    }
+  }
+
+  async function handleCsvFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    setError(null);
+    setBulkResult(null);
+    if (!file) {
+      setCsvFileName(null);
+      setCsvText("");
+      return;
+    }
+    if (file.size > 262144) {
+      setError("CSV file exceeds the 256 KB limit.");
+      setCsvFileName(null);
+      setCsvText("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    try {
+      const content = await file.text();
+      setCsvFileName(file.name);
+      setCsvText(content);
+    } catch {
+      setError("Could not read selected CSV file.");
+      setCsvFileName(null);
+      setCsvText("");
+    }
+  }
+
+  async function handleBulkUpload(e: React.FormEvent) {
+    e.preventDefault();
+    if (!csvText.trim()) {
+      setError("Choose a non-empty CSV file first.");
+      return;
+    }
+    setUploadingCsv(true);
+    setError(null);
+    setBulkResult(null);
+    try {
+      const result = await apiFetch<BulkChannelUploadResponse>("/api/channels/bulk", {
+        method: "POST",
+        body: JSON.stringify({ csv_text: csvText }),
+      });
+      setBulkResult(result);
+      setCsvFileName(null);
+      setCsvText("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (result.added_count > 0) {
+        await loadChannels();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bulk CSV import failed");
+    } finally {
+      setUploadingCsv(false);
     }
   }
 
@@ -210,46 +320,221 @@ export default function ChannelsPage() {
       </header>
 
       <Card className="space-y-3 p-4">
-        <div className="space-y-0.5">
-          <h2 className="text-[15px] font-semibold tracking-tight">Add channel</h2>
-          <p className="text-xs text-muted">
-            Paste a UC channel ID, @handle, or YouTube channel URL.
-          </p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-0.5">
+            <h2 id="add-channel-heading" className="text-[15px] font-semibold tracking-tight">
+              {addMode === "single" ? "Add channel" : "Bulk import channels via CSV"}
+            </h2>
+            <p className="text-xs text-muted">
+              {addMode === "single"
+                ? "Paste a UC channel ID, @handle, or YouTube channel URL."
+                : "Upload a CSV with youtube_channel_id, display_name, and category columns (max 100 rows)."}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleDownloadSampleCsv}
+              disabled={downloadingSample}
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {downloadingSample ? "Downloading..." : "Download sample CSV"}
+            </Button>
+
+            <div
+              role="group"
+              aria-label="Channel input mode"
+              className="inline-flex rounded-md border border-border bg-surface-muted p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={addMode === "single"}
+                onClick={() => {
+                  setAddMode("single");
+                  setError(null);
+                }}
+                className={cn(
+                  "inline-flex h-6 cursor-pointer items-center rounded px-2.5 text-xs font-medium transition-colors",
+                  addMode === "single"
+                    ? "bg-surface text-foreground shadow-xs"
+                    : "text-muted hover:text-foreground",
+                )}
+              >
+                Single
+              </button>
+              <button
+                type="button"
+                aria-pressed={addMode === "bulk"}
+                onClick={() => {
+                  setAddMode("bulk");
+                  setError(null);
+                }}
+                className={cn(
+                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded px-2.5 text-xs font-medium transition-colors",
+                  addMode === "bulk"
+                    ? "bg-surface text-foreground shadow-xs"
+                    : "text-muted hover:text-foreground",
+                )}
+              >
+                <FileSpreadsheet className="h-3 w-3" aria-hidden="true" />
+                Bulk CSV
+              </button>
+            </div>
+          </div>
         </div>
-        <form onSubmit={handleAdd} className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 lg:flex-1">
-            <Link2
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+
+        {addMode === "single" ? (
+          <form
+            aria-labelledby="add-channel-heading"
+            onSubmit={handleAdd}
+            className="flex flex-col gap-2 lg:flex-row lg:items-center"
+          >
+            <div className="relative min-w-0 lg:flex-1">
+              <Link2
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+              />
+              <Input
+                name="youtube_channel_id"
+                aria-label="Channel ID, handle, or URL"
+                placeholder="Channel ID (UC...), @handle, or URL"
+                value={channelId}
+                onChange={(e) => setChannelId(e.target.value)}
+                className="pl-8"
+                required
+              />
+            </div>
+            <Input
+              name="display_name"
+              aria-label="Display name"
+              placeholder="Display name (optional)"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="lg:w-48"
             />
             <Input
-              aria-label="Channel ID, handle, or URL"
-              placeholder="Channel ID (UC...), @handle, or URL"
-              value={channelId}
-              onChange={(e) => setChannelId(e.target.value)}
-              className="pl-8"
-              required
+              name="category"
+              aria-label="Category"
+              placeholder="Category (e.g. Nutrition)"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="lg:w-48"
             />
+            <Button type="submit" disabled={submitting} className="shrink-0">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              {submitting ? "Adding..." : "Add channel"}
+            </Button>
+          </form>
+        ) : (
+          <form
+            aria-labelledby="add-channel-heading"
+            onSubmit={handleBulkUpload}
+            className="space-y-3"
+          >
+            <div className="flex flex-col gap-2.5 rounded-md border border-dashed border-border bg-surface-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <label
+                  htmlFor="bulk-csv-file"
+                  className="block text-xs font-medium text-foreground"
+                >
+                  Select CSV file
+                </label>
+                <input
+                  ref={fileInputRef}
+                  id="bulk-csv-file"
+                  name="csv_file"
+                  type="file"
+                  accept=".csv,text/csv"
+                  aria-describedby="bulk-csv-help"
+                  onChange={handleCsvFileChange}
+                  className="block w-full text-xs text-muted file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-surface file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-surface-muted focus-visible:outline-2 focus-visible:outline-ring"
+                />
+                <p id="bulk-csv-help" className="text-[11px] text-muted">
+                  {csvFileName
+                    ? `Selected: ${csvFileName}`
+                    : "Accepted headers: youtube_channel_id, display_name, category (UTF-8, up to 256 KB)."}
+                </p>
+              </div>
+
+              <Button
+                type="submit"
+                disabled={uploadingCsv || !csvText.trim()}
+                className="shrink-0"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                {uploadingCsv ? "Importing..." : "Upload CSV"}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {bulkResult && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="space-y-2 rounded-md border border-border bg-surface-muted/40 p-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 font-medium">
+                <span>
+                  Processed {bulkResult.total_rows} row{bulkResult.total_rows === 1 ? "" : "s"}:
+                </span>
+                <Badge tone="success">{bulkResult.added_count} added</Badge>
+                <Badge tone="neutral">{bulkResult.skipped_count} skipped</Badge>
+                {bulkResult.failed_count > 0 && (
+                  <Badge tone="danger">{bulkResult.failed_count} failed</Badge>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss import summary"
+                onClick={() => setBulkResult(null)}
+                className="rounded p-0.5 text-muted hover:bg-surface-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {bulkResult.results.length > 0 && (
+              <div className="max-h-44 space-y-1 overflow-y-auto border-t border-border pt-2">
+                {bulkResult.results.map((r) => (
+                  <div
+                    key={`${r.row_number}-${r.input_identifier}`}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="font-mono text-muted">Row {r.row_number}</span>
+                      <span className="truncate font-mono text-foreground">
+                        {r.input_identifier || "(empty)"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted">
+                        {r.status === "added" && r.channel
+                          ? r.channel.resolved_name
+                          : r.reason || ""}
+                      </span>
+                      <Badge
+                        tone={
+                          r.status === "added"
+                            ? "success"
+                            : r.status === "failed"
+                              ? "danger"
+                              : "neutral"
+                        }
+                      >
+                        {r.status}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <Input
-            aria-label="Display name"
-            placeholder="Display name (optional)"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            className="lg:w-48"
-          />
-          <Input
-            aria-label="Category"
-            placeholder="Category (e.g. Nutrition)"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="lg:w-48"
-          />
-          <Button type="submit" disabled={submitting} className="shrink-0">
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            {submitting ? "Adding..." : "Add channel"}
-          </Button>
-        </form>
+        )}
       </Card>
 
       {error && (

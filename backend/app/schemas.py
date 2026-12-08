@@ -462,3 +462,192 @@ class AdminWorkspaceLimitsUpdate(BaseModel):
     follow_limit: int | None = Field(default=None, ge=1, le=10000)
     daily_generation_limit: int | None = Field(default=None, ge=1, le=100000)
     daily_publish_limit: int | None = Field(default=None, ge=1, le=10000)
+
+
+class InboxThreadReplyItem(BaseModel):
+    """Existing viewer or creator reply synced on a Comment Inbox thread."""
+
+    youtube_reply_id: str
+    author_display_name: str
+    author_channel_id: str | None = None
+    text: str
+    published_at: datetime | None = None
+
+
+class InboxReplyDraftResponse(BaseModel):
+    """AI-generated or custom reply alternative for a viewer comment."""
+
+    id: int
+    inbox_comment_id: int
+    tone: str
+    text: str
+    quality_score: int
+    state: str
+    is_initial: bool
+    approved_at: datetime | None = None
+    posted_at: datetime | None = None
+    posting_channel_id: str | None = None
+    posting_identity: str | None = None
+    youtube_reply_id: str | None = None
+    last_error: str | None = None
+    created_at: datetime
+
+
+class InboxCommentResponse(BaseModel):
+    """Viewer comment on one of the connected channel's videos."""
+
+    id: int
+    posting_channel_id: str
+    youtube_comment_id: str
+    youtube_video_id: str
+    video_title: str | None = None
+    video_url: str
+    video_published_at: datetime | None = None
+    video_view_count: int | None = None
+    video_comment_count: int | None = None
+    video_duration: str | None = None
+    author_display_name: str
+    author_channel_id: str | None = None
+    text: str
+    like_count: int
+    total_reply_count: int
+    thread_replies: list[InboxThreadReplyItem] = []
+    published_at: datetime | None = None
+    intent: str
+    status: str
+    drafts: list[InboxReplyDraftResponse] = []
+    created_at: datetime
+
+
+class InboxVideoFilterItem(BaseModel):
+    """Distinct creator video represented in Comment Inbox filter dropdown."""
+
+    youtube_video_id: str
+    video_title: str | None = None
+    comment_count: int
+
+
+class InboxChannelStatus(BaseModel):
+    """Connected channel and publishing capacity for Comment Inbox."""
+
+    connected: bool
+    posting_channel_id: str | None = None
+    posting_channel_name: str | None = None
+    publishing_enabled: bool
+    daily_publish_limit: int
+    daily_used_count: int
+
+
+class InboxSummary(BaseModel):
+    """Counts across inbox statuses for header badge and sidebar."""
+
+    total: int
+    unreplied_count: int
+    needs_reply: int
+    draft_ready: int
+    approved: int
+    replied: int
+    ignored: int
+
+
+class InboxListResponse(BaseModel):
+    """Full Comment Inbox payload with summary, channel status, videos filter, and items."""
+
+    summary: InboxSummary
+    channel: InboxChannelStatus
+    videos: list[InboxVideoFilterItem]
+    items: list[InboxCommentResponse]
+
+
+class InboxSyncResponse(BaseModel):
+    """Result of syncing viewer comments from the creator's YouTube channel."""
+
+    synced_comments: int
+    new_comments: int
+    updated_comments: int
+
+
+class InboxGenerateDraftsRequest(BaseModel):
+    """Request to generate AI reply drafts for an inbox viewer comment."""
+
+    tone: Literal["helpful", "concise", "technical"] = "helpful"
+
+
+class InboxCustomDraftRequest(BaseModel):
+    """Save a custom creator reply draft (marked approved for explicit publishing)."""
+
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class InboxIgnoreRequest(BaseModel):
+    """Set or unset ignored status on a viewer comment."""
+
+    ignored: bool = True
+
+
+class InboxMarkIgnoredRequest(BaseModel):
+    """Optional filter scope when ignoring all open inbox comments."""
+
+    video_id: str | None = Field(default=None, max_length=32)
+    intent: str | None = Field(default=None, max_length=32)
+    q: str | None = Field(default=None, max_length=200)
+
+
+class InboxMarkIgnoredResponse(BaseModel):
+    """Number of open viewer comments marked as ignored."""
+
+    ignored_count: int
+
+
+class InboxPublishPreviewResponse(BaseModel):
+    """Explicit confirmation payload required before publishing an inbox reply."""
+
+    confirmation: str
+    inbox_comment_id: int
+    draft_id: int | None = None
+    text: str
+    author_display_name: str
+    youtube_video_id: str
+    video_title: str | None = None
+    posting_channel_id: str
+    posting_channel_name: str
+
+
+class InboxPublishReplyRequest(BaseModel):
+    """Explicit confirmation request to post a reply under a viewer's comment thread."""
+
+    draft_id: int | None = Field(default=None, ge=1)
+    text: str | None = Field(default=None, min_length=1, max_length=2000)
+    confirmation: str = Field(min_length=1, max_length=2048)
+
+    @model_validator(mode="after")
+    def validate_target(self) -> "InboxPublishReplyRequest":
+        if self.draft_id is None and (self.text is None or not self.text.strip()):
+            raise ValueError("Specify draft_id or non-empty text")
+        return self
+
+
+class BulkChannelCsvRequest(BaseModel):
+    """CSV payload for importing multiple monitored YouTube channels."""
+
+    csv_text: str = Field(min_length=1, max_length=262144)
+
+
+class BulkChannelRowResult(BaseModel):
+    """Outcome for a single row in a bulk channel CSV import."""
+
+    row_number: int
+    input_identifier: str
+    status: Literal["added", "skipped", "failed"]
+    reason: str | None = None
+    channel: ChannelResponse | None = None
+
+
+class BulkChannelUploadResponse(BaseModel):
+    """Summary and per-row outcomes from a bulk channel CSV import."""
+
+    total_rows: int
+    added_count: int
+    skipped_count: int
+    failed_count: int
+    results: list[BulkChannelRowResult]

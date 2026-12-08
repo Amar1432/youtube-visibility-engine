@@ -125,6 +125,22 @@ export interface Channel {
   metadata_retry_at: string | null;
 }
 
+export interface BulkChannelRowResult {
+  row_number: number;
+  input_identifier: string;
+  status: "added" | "skipped" | "failed";
+  reason: string | null;
+  channel: Channel | null;
+}
+
+export interface BulkChannelUploadResponse {
+  total_rows: number;
+  added_count: number;
+  skipped_count: number;
+  failed_count: number;
+  results: BulkChannelRowResult[];
+}
+
 export interface VideoItem {
   id: number;
   youtube_video_id: string;
@@ -239,6 +255,105 @@ export interface CommentReportResponse {
   items: CommentReportItem[];
 }
 
+export interface InboxThreadReplyItem {
+  youtube_reply_id: string;
+  author_display_name: string;
+  author_channel_id: string | null;
+  text: string;
+  published_at: string | null;
+}
+
+export interface InboxReplyDraft {
+  id: number;
+  inbox_comment_id: number;
+  tone: string;
+  text: string;
+  quality_score: number;
+  state: string;
+  is_initial: boolean;
+  approved_at: string | null;
+  posted_at: string | null;
+  posting_channel_id: string | null;
+  posting_identity: string | null;
+  youtube_reply_id: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface InboxCommentItem {
+  id: number;
+  posting_channel_id: string;
+  youtube_comment_id: string;
+  youtube_video_id: string;
+  video_title: string | null;
+  video_url: string;
+  video_published_at: string | null;
+  video_view_count: number | null;
+  video_comment_count: number | null;
+  video_duration: string | null;
+  author_display_name: string;
+  author_channel_id: string | null;
+  text: string;
+  like_count: number;
+  total_reply_count: number;
+  thread_replies: InboxThreadReplyItem[];
+  published_at: string | null;
+  intent: string;
+  status: string;
+  drafts: InboxReplyDraft[];
+  created_at: string;
+}
+
+export interface InboxVideoFilterItem {
+  youtube_video_id: string;
+  video_title: string | null;
+  comment_count: number;
+}
+
+export interface InboxChannelStatus {
+  connected: boolean;
+  posting_channel_id: string | null;
+  posting_channel_name: string | null;
+  publishing_enabled: boolean;
+  daily_publish_limit: number;
+  daily_used_count: number;
+}
+
+export interface InboxSummary {
+  total: number;
+  unreplied_count: number;
+  needs_reply: number;
+  draft_ready: number;
+  approved: number;
+  replied: number;
+  ignored: number;
+}
+
+export interface InboxListResponse {
+  summary: InboxSummary;
+  channel: InboxChannelStatus;
+  videos: InboxVideoFilterItem[];
+  items: InboxCommentItem[];
+}
+
+export interface InboxSyncResponse {
+  synced_comments: number;
+  new_comments: number;
+  updated_comments: number;
+}
+
+export interface InboxPublishPreview {
+  confirmation: string;
+  inbox_comment_id: number;
+  draft_id: number | null;
+  text: string;
+  author_display_name: string;
+  youtube_video_id: string;
+  video_title: string | null;
+  posting_channel_id: string;
+  posting_channel_name: string;
+}
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const NON_REFRESHABLE_AUTH_PREFIXES = [
   "/api/auth/login",
@@ -252,6 +367,15 @@ const NON_REFRESHABLE_AUTH_PREFIXES = [
 
 export const SESSION_UPDATED_EVENT = "yve:session-updated";
 export const SESSION_EXPIRED_EVENT = "yve:session-expired";
+export const INBOX_UPDATED_EVENT = "yve:inbox-updated";
+
+export function notifyInboxUpdated(unrepliedCount?: number): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(INBOX_UPDATED_EVENT, { detail: { unrepliedCount } }),
+    );
+  }
+}
 
 let sessionExpiresAtMs: number | null = null;
 let sessionLifetimeMs: number | null = null;
@@ -412,4 +536,21 @@ export async function apiFetch<T>(
     recordSessionExpiry(data.expires_in, true);
   }
   return data;
+}
+
+export async function fetchSampleChannelsCsv(_retried = false): Promise<string> {
+  const response = await fetch(`${API_BASE}/api/channels/sample-csv`, {
+    method: "GET",
+    credentials: "include",
+  });
+  if (response.status === 401 && !_retried) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return fetchSampleChannelsCsv(true);
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Failed to download sample CSV (${response.status})`);
+  }
+  return response.text();
 }

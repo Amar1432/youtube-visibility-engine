@@ -6,7 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Comment, OAuthAccount, User, Video, Workspace, WorkspaceFollow
+from app.models import (
+    Comment,
+    InboxReplyDraft,
+    OAuthAccount,
+    User,
+    Video,
+    Workspace,
+    WorkspaceFollow,
+)
 from app.routes.analytics import get_kolkata_period_bounds
 from app.security import token_digest
 from app.services.comment_checks import check_draft_text
@@ -125,7 +133,7 @@ async def count_daily_capacity_used(
     now_utc: datetime | None = None,
     exclude_comment_id: int | None = None,
 ) -> int:
-    """Count posts and reservations for one channel or globally across the service."""
+    """Count posts, reservations, and published inbox replies for one channel or globally."""
     start_utc, end_utc = get_kolkata_period_bounds("day", now_utc)
     counted_at = counted_comment_at()
     stmt = (
@@ -141,7 +149,21 @@ async def count_daily_capacity_used(
         stmt = stmt.where(Comment.posting_channel_id == posting_channel_id)
     if exclude_comment_id is not None:
         stmt = stmt.where(Comment.id != exclude_comment_id)
-    return (await db.scalar(stmt)) or 0
+    comment_count = (await db.scalar(stmt)) or 0
+
+    inbox_stmt = (
+        select(func.count())
+        .select_from(InboxReplyDraft)
+        .where(
+            InboxReplyDraft.state == "posted",
+            InboxReplyDraft.posted_at >= start_utc,
+            InboxReplyDraft.posted_at < end_utc,
+        )
+    )
+    if posting_channel_id is not None:
+        inbox_stmt = inbox_stmt.where(InboxReplyDraft.posting_channel_id == posting_channel_id)
+    inbox_count = (await db.scalar(inbox_stmt)) or 0
+    return int(comment_count) + int(inbox_count)
 
 
 def reset_to_approved(comment: Comment, reason: str | None = None) -> None:

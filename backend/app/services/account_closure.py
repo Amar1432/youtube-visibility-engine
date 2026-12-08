@@ -11,6 +11,8 @@ from app.models import (
     Channel,
     Comment,
     CommentReply,
+    InboxComment,
+    InboxReplyDraft,
     OAuthAccount,
     TelegramBinding,
     User,
@@ -90,6 +92,10 @@ async def close_account(db: AsyncSession, user_id: int) -> None:
             await db.delete(binding)
 
         await db.execute(delete(AppSettings).where(AppSettings.workspace_id == workspace.id))
+        await db.execute(
+            delete(InboxReplyDraft).where(InboxReplyDraft.workspace_id == workspace.id)
+        )
+        await db.execute(delete(InboxComment).where(InboxComment.workspace_id == workspace.id))
 
         followed_channels = (
             await db.scalars(

@@ -1,7 +1,10 @@
+import csv
+import io
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +14,9 @@ from app.auth import WorkspaceRead, WorkspaceWrite
 from app.db import get_db
 from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import (
+    BulkChannelCsvRequest,
+    BulkChannelRowResult,
+    BulkChannelUploadResponse,
     ChannelCreate,
     ChannelResponse,
     ChannelUpdate,
@@ -35,6 +41,123 @@ from app.services.youtube import (
 )
 
 router = APIRouter(prefix="/channels", tags=["channels"])
+
+MAX_BULK_CSV_BYTES = 262144
+MAX_BULK_CSV_ROWS = 100
+_SAMPLE_CHANNELS_CSV = (
+    "youtube_channel_id,display_name,category\n"
+    "@Fireship,Fireship,Software Engineering\n"
+    "UC_x5XG1OV2P6uZZ5FSM9Ttw,Google for Developers,Technology\n"
+    "https://www.youtube.com/@mkbhd,Marques Brownlee,Tech Reviews\n"
+)
+_CHANNEL_HEADER_ALIASES = frozenset(
+    {"youtube_channel_id", "channel_id", "channel", "handle", "url"}
+)
+_DISPLAY_NAME_ALIASES = frozenset({"display_name", "name", "label"})
+_CATEGORY_ALIASES = frozenset({"category", "tag", "topic"})
+
+
+def _looks_like_channel_value(value: str) -> bool:
+    cleaned = value.strip()
+    return cleaned.startswith(("@", "http://", "https://")) or (
+        cleaned.startswith("UC") and len(cleaned) >= 12 and " " not in cleaned
+    )
+
+
+def _parse_bulk_channels_csv(
+    raw_text: str,
+) -> list[tuple[int, ChannelCreate | None, str, str | None]]:
+    text = raw_text.lstrip("\ufeff")
+    if not text.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="CSV file is empty",
+        )
+
+    rows = [
+        (idx + 1, row)
+        for idx, row in enumerate(csv.reader(io.StringIO(text)))
+        if any(cell.strip() for cell in row)
+    ]
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="CSV file contains no channel rows",
+        )
+
+    _, first_row = rows[0]
+    normalized_headers = [cell.strip().lower().replace(" ", "_") for cell in first_row]
+
+    id_col: int | None = next(
+        (i for i, h in enumerate(normalized_headers) if h in _CHANNEL_HEADER_ALIASES),
+        None,
+    )
+    name_col: int | None = next(
+        (i for i, h in enumerate(normalized_headers) if h in _DISPLAY_NAME_ALIASES),
+        None,
+    )
+    cat_col: int | None = next(
+        (i for i, h in enumerate(normalized_headers) if h in _CATEGORY_ALIASES),
+        None,
+    )
+
+    if id_col is not None:
+        data_rows = rows[1:]
+    elif first_row and _looks_like_channel_value(first_row[0]):
+        id_col, name_col, cat_col = 0, 1, 2
+        data_rows = rows
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "CSV must start with column header 'youtube_channel_id,display_name,category' "
+                "or valid channel identifiers. Download the sample CSV for reference."
+            ),
+        )
+
+    if not data_rows:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="CSV contains header only and no channel rows",
+        )
+    if len(data_rows) > MAX_BULK_CSV_ROWS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"CSV exceeds maximum of {MAX_BULK_CSV_ROWS} channels per upload",
+        )
+
+    parsed: list[tuple[int, ChannelCreate | None, str, str | None]] = []
+    for row_num, cells in data_rows:
+        raw_id = cells[id_col].strip() if id_col < len(cells) else ""
+        raw_name = (
+            cells[name_col].strip() if name_col is not None and name_col < len(cells) else ""
+        )
+        raw_cat = cells[cat_col].strip() if cat_col is not None and cat_col < len(cells) else ""
+        if not raw_id:
+            parsed.append((row_num, None, "", "Missing youtube_channel_id value"))
+            continue
+        if len(raw_id) > 255:
+            parsed.append((row_num, None, raw_id[:64], "Channel identifier exceeds 255 chars"))
+            continue
+        if len(raw_name) > 255:
+            parsed.append((row_num, None, raw_id, "Display name exceeds 255 chars"))
+            continue
+        if len(raw_cat) > 100:
+            parsed.append((row_num, None, raw_id, "Category exceeds 100 chars"))
+            continue
+        parsed.append(
+            (
+                row_num,
+                ChannelCreate(
+                    youtube_channel_id=raw_id,
+                    display_name=raw_name or None,
+                    category=raw_cat,
+                ),
+                raw_id,
+                None,
+            )
+        )
+    return parsed
 
 
 def _to_channel_response(
@@ -72,6 +195,191 @@ def _to_channel_response(
         is_active=preferences.is_active,
         subscription=sub_resp,
         metadata_retry_at=metadata_retry_at,
+    )
+
+
+@router.get("/sample-csv")
+async def download_sample_channels_csv(
+    _workspace_id: WorkspaceRead,
+) -> Response:
+    """Download a starter CSV template showing supported channel ID, handle, and URL columns."""
+    return Response(
+        content=_SAMPLE_CHANNELS_CSV,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="channels-sample.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+async def _check_workspace_follow_capacity(db: AsyncSession, workspace_id: int) -> None:
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext("workspace follows"), workspace_id))
+    )
+    _, ws_limits = await get_workspace_limits(db, workspace_id)
+    follow_limit = ws_limits.follow_limit
+    active_follows = await db.scalar(
+        select(func.count())
+        .select_from(WorkspaceFollow)
+        .where(
+            WorkspaceFollow.workspace_id == workspace_id,
+            WorkspaceFollow.is_active.is_(True),
+        )
+    )
+    if (active_follows or 0) >= follow_limit:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You can follow up to {follow_limit} channels. Remove one to add another.",
+        )
+
+
+@router.post("/bulk", response_model=BulkChannelUploadResponse)
+async def bulk_create_channels(
+    request: Request,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BulkChannelUploadResponse:
+    """Import multiple YouTube channels from CSV (JSON csv_text or text/csv body)."""
+    raw_body = await request.body()
+    if len(raw_body) > MAX_BULK_CSV_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="CSV upload exceeds 256 KB size limit",
+        )
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type or raw_body.lstrip().startswith(b"{"):
+        try:
+            payload = BulkChannelCsvRequest.model_validate_json(raw_body)
+            csv_text = payload.csv_text
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Provide non-empty csv_text under 256 KB",
+            ) from exc
+    else:
+        try:
+            csv_text = raw_body.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="CSV file must be UTF-8 encoded",
+            ) from exc
+
+    parsed_rows = _parse_bulk_channels_csv(csv_text)
+    results: list[BulkChannelRowResult] = []
+    seen_inputs: set[str] = set()
+    added_count = 0
+    skipped_count = 0
+    failed_count = 0
+
+    for row_num, create_payload, raw_id, parse_err in parsed_rows:
+        if create_payload is None:
+            failed_count += 1
+            results.append(
+                BulkChannelRowResult(
+                    row_number=row_num,
+                    input_identifier=raw_id,
+                    status="failed",
+                    reason=parse_err or "Invalid row",
+                )
+            )
+            continue
+
+        dedup_key = raw_id.strip().lower()
+        if dedup_key in seen_inputs:
+            skipped_count += 1
+            results.append(
+                BulkChannelRowResult(
+                    row_number=row_num,
+                    input_identifier=raw_id,
+                    status="skipped",
+                    reason="Duplicate entry in CSV",
+                )
+            )
+            continue
+        seen_inputs.add(dedup_key)
+
+        if workspace_id is not None:
+            try:
+                await _check_workspace_follow_capacity(db, workspace_id)
+                await db.commit()
+            except HTTPException as exc:
+                await db.rollback()
+                failed_count += 1
+                results.append(
+                    BulkChannelRowResult(
+                        row_number=row_num,
+                        input_identifier=raw_id,
+                        status="failed",
+                        reason=str(exc.detail),
+                    )
+                )
+                continue
+
+        try:
+            info = await fetch_channel_info(create_payload.youtube_channel_id)
+        except (YouTubeChannelNotFoundError, YouTubeTransientError, YouTubeAPIError) as exc:
+            failed_count += 1
+            results.append(
+                BulkChannelRowResult(
+                    row_number=row_num,
+                    input_identifier=raw_id,
+                    status="failed",
+                    reason=str(exc),
+                )
+            )
+            continue
+
+        try:
+            if workspace_id is not None:
+                await _check_workspace_follow_capacity(db, workspace_id)
+                created = await _create_follow(db, workspace_id, info, create_payload)
+            else:
+                channel = await _lock_source(db, info)
+                if channel.is_active:
+                    raise HTTPException(status_code=409, detail="Channel is already monitored")
+                monitoring_start = datetime.now(UTC)
+                channel.resolved_name = info.title
+                channel.display_name = (create_payload.display_name or "").strip() or info.title
+                channel.category = create_payload.category.strip()
+                channel.monitoring_started_at = monitoring_start
+                channel.is_active = True
+                await _commit_lease_change(db, channel)
+                created = _to_channel_response(channel)
+            added_count += 1
+            results.append(
+                BulkChannelRowResult(
+                    row_number=row_num,
+                    input_identifier=raw_id,
+                    status="added",
+                    channel=created,
+                )
+            )
+        except HTTPException as exc:
+            await db.rollback()
+            detail = str(exc.detail)
+            if exc.status_code == 409 and "already monitored" in detail.lower():
+                skipped_count += 1
+                row_status = "skipped"
+            else:
+                failed_count += 1
+                row_status = "failed"
+            results.append(
+                BulkChannelRowResult(
+                    row_number=row_num,
+                    input_identifier=raw_id,
+                    status=row_status,
+                    reason=detail,
+                )
+            )
+
+    return BulkChannelUploadResponse(
+        total_rows=len(parsed_rows),
+        added_count=added_count,
+        skipped_count=skipped_count,
+        failed_count=failed_count,
+        results=results,
     )
 
 

@@ -16,6 +16,7 @@ from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
 from app.routes.comments import router as comments_router
+from app.routes.inbox import router as inbox_router
 from app.routes.oauth import router as oauth_router
 from app.routes.settings import router as settings_router
 from app.routes.telegram import router as telegram_router
@@ -91,6 +92,7 @@ api_router.include_router(accounts_router)
 api_router.include_router(channels_router)
 api_router.include_router(videos_router)
 api_router.include_router(comments_router)
+api_router.include_router(inbox_router)
 api_router.include_router(analytics_router)
 api_router.include_router(oauth_router)
 api_router.include_router(settings_router)

@@ -622,3 +622,116 @@ class AppSettings(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+class InboxComment(Base):
+    """Synced viewer top-level comment on a connected channel's own YouTube video."""
+
+    __tablename__ = "inbox_comments"
+    __table_args__ = (
+        Index(
+            "uq_inbox_comments_workspace_yt",
+            "workspace_id",
+            "youtube_comment_id",
+            unique=True,
+            postgresql_where=text("workspace_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_inbox_comments_legacy_yt",
+            "youtube_comment_id",
+            unique=True,
+            postgresql_where=text("workspace_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    posting_channel_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    youtube_comment_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    youtube_video_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    video_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    video_published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    video_view_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    video_comment_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    video_duration: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    author_display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    author_channel_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    like_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    total_reply_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    thread_replies_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    intent: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="discussion", server_default="discussion"
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="needs_reply", server_default="needs_reply", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    drafts: Mapped[list["InboxReplyDraft"]] = relationship(
+        back_populates="inbox_comment",
+        cascade="all, delete-orphan",
+        order_by="InboxReplyDraft.quality_score.desc(), InboxReplyDraft.id.asc()",
+    )
+
+
+class InboxReplyDraft(Base):
+    """AI-generated or custom reply draft attached to an InboxComment."""
+
+    __tablename__ = "inbox_reply_drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    inbox_comment_id: Mapped[int] = mapped_column(
+        ForeignKey("inbox_comments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tone: Mapped[str] = mapped_column(String(32), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    quality_score: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=85, server_default="85"
+    )
+    state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="pending_review",
+        server_default="pending_review",
+        index=True,
+    )
+    is_initial: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    posting_channel_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    posting_identity: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    youtube_reply_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    inbox_comment: Mapped[InboxComment] = relationship(back_populates="drafts")

@@ -5,12 +5,14 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
 from app.db import async_session_factory
 from app.jobs import check_subscription_renewals, process_pending_videos
-from app.models import Channel, Subscription, Video
+from app.main import app
+from app.models import Channel, PlatformLimits, Subscription, User, Video, Workspace
+from app.security import hash_password
 from app.services.websub import build_topic_url
 from app.services.youtube import (
     YouTubeChannelInfo,
@@ -430,3 +432,137 @@ async def test_worker_eligibility_skips_retries_and_videos_api(
     assert by_id["vid_gone"]["processing_state"] == "unavailable"
     assert by_id["vid_retry"]["processing_state"] == "eligible"
     assert Channel.__tablename__ == "channels"
+
+
+async def test_sample_csv_download_and_bulk_channel_upload(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Unauthenticated request rejected
+    unauth = await client.get("/api/channels/sample-csv")
+    assert unauth.status_code == 401
+
+    csrf = await _login_admin(client)
+
+    sample = await client.get("/api/channels/sample-csv")
+    assert sample.status_code == 200
+    assert "text/csv" in sample.headers["content-type"]
+    assert "channels-sample.csv" in sample.headers["content-disposition"]
+    assert "youtube_channel_id,display_name,category" in sample.text
+
+    async def fake_fetch_channel(identifier: str) -> YouTubeChannelInfo:
+        if "MISSING" in identifier:
+            raise YouTubeChannelNotFoundError(f"YouTube channel '{identifier}' not found")
+        if identifier == "@Fireship":
+            return YouTubeChannelInfo(youtube_channel_id="UC_FIRESHIP_01", title="Fireship")
+        if identifier == "UC_ONE_12345678":
+            return YouTubeChannelInfo(youtube_channel_id="UC_ONE_12345678", title="Channel One")
+        if identifier == "https://www.youtube.com/@mkbhd":
+            return YouTubeChannelInfo(
+                youtube_channel_id="UC_MKBHD_12345", title="Marques Brownlee"
+            )
+        return YouTubeChannelInfo(youtube_channel_id=identifier, title=f"Resolved {identifier}")
+
+    monkeypatch.setattr("app.routes.channels.fetch_channel_info", fake_fetch_channel)
+    monkeypatch.setattr(
+        "app.services.subscriptions.request_hub_subscription", AsyncMock(return_value=None)
+    )
+
+    # Bad header fails validation cleanly
+    bad_header = await client.post(
+        "/api/channels/bulk",
+        headers={"X-CSRF-Token": csrf},
+        json={"csv_text": "foo,bar\na,b\n"},
+    )
+    assert bad_header.status_code == 422
+
+    # Partial failure, duplicate row, and valid rows in JSON upload
+    csv_body = (
+        "youtube_channel_id,display_name,category\n"
+        "@Fireship,Fireship Dev,Engineering\n"
+        "UC_MISSING_999,Bad Row,Tech\n"
+        "@Fireship,Duplicate Fireship,Engineering\n"
+        "UC_ONE_12345678,,Tech\n"
+    )
+    res = await client.post(
+        "/api/channels/bulk",
+        headers={"X-CSRF-Token": csrf},
+        json={"csv_text": csv_body},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total_rows"] == 4
+    assert data["added_count"] == 2
+    assert data["skipped_count"] == 1
+    assert data["failed_count"] == 1
+    assert [r["status"] for r in data["results"]] == ["added", "failed", "skipped", "added"]
+    assert data["results"][0]["channel"]["display_name"] == "Fireship Dev"
+    assert data["results"][3]["channel"]["display_name"] == "Channel One"
+
+    # Re-uploading an already monitored channel via raw text/csv skips cleanly
+    raw_upload = await client.post(
+        "/api/channels/bulk",
+        headers={"X-CSRF-Token": csrf, "Content-Type": "text/csv"},
+        content="https://www.youtube.com/@mkbhd,MKBHD,Reviews\n@Fireship,Fireship,Eng\n",
+    )
+    assert raw_upload.status_code == 200
+    raw_data = raw_upload.json()
+    assert raw_data["added_count"] == 1
+    assert raw_data["skipped_count"] == 1
+    assert raw_data["failed_count"] == 0
+
+
+async def test_bulk_channel_upload_enforces_workspace_follow_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with async_session_factory() as session:
+        session.add(PlatformLimits(id=1, workspace_follow_limit=1))
+        user = User(
+            email="bulk_ws@example.com",
+            email_verified_at=datetime.now(UTC),
+            password_hash=hash_password("CorrectHorse!123"),
+            is_active=True,
+        )
+        session.add(user)
+        await session.flush()
+        session.add(Workspace(owner_user_id=user.id))
+        await session.commit()
+
+    monkeypatch.setattr(
+        "app.routes.channels.fetch_channel_info",
+        AsyncMock(
+            side_effect=[
+                YouTubeChannelInfo(youtube_channel_id="UC_WS_1_12345", title="Channel 1"),
+                YouTubeChannelInfo(youtube_channel_id="UC_WS_2_12345", title="Channel 2"),
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.subscriptions.request_hub_subscription", AsyncMock(return_value=None)
+    )
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ws_client:
+        login = await ws_client.post(
+            "/api/auth/login",
+            json={"email": "bulk_ws@example.com", "password": "CorrectHorse!123"},
+        )
+        assert login.status_code == 200
+        csrf = login.json()["csrf_token"]
+
+        bulk = await ws_client.post(
+            "/api/channels/bulk",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "csv_text": (
+                    "youtube_channel_id,display_name,category\n"
+                    "@chan1,First,Tech\n"
+                    "@chan2,Second,Tech\n"
+                )
+            },
+        )
+        assert bulk.status_code == 200
+        payload = bulk.json()
+        assert payload["added_count"] == 1
+        assert payload["failed_count"] == 1
+        assert "up to 1 channels" in (payload["results"][1]["reason"] or "")

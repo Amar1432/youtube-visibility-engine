@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  Inbox,
   LayoutDashboard,
   ListChecks,
   ListVideo,
@@ -21,6 +22,8 @@ import {
 import {
   apiFetch,
   getSessionRenewalAtMs,
+  INBOX_UPDATED_EVENT,
+  InboxListResponse,
   refreshSession,
   SESSION_EXPIRED_EVENT,
   SESSION_UPDATED_EVENT,
@@ -37,6 +40,7 @@ const NAV_ITEMS = [
   { href: "/channels", label: "Channels", icon: Radio },
   { href: "/videos", label: "Videos", icon: ListVideo },
   { href: "/queue", label: "Approval Queue", icon: MessageSquareText },
+  { href: "/inbox", label: "Comment Inbox", icon: Inbox },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -79,6 +83,7 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
   const [user, setUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [inboxUnreplied, setInboxUnreplied] = useState<number>(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +101,40 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setInboxUnreplied(0);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<InboxListResponse>("/api/inbox?limit=1")
+      .then((res) => {
+        if (!cancelled) setInboxUnreplied(res.summary.unreplied_count);
+      })
+      .catch(() => {
+        // Ignore transient badge fetch errors
+      });
+
+    function handleInboxUpdated(event: Event) {
+      const custom = event as CustomEvent<{ unrepliedCount?: number }>;
+      if (typeof custom.detail?.unrepliedCount === "number") {
+        setInboxUnreplied(custom.detail.unrepliedCount);
+      } else {
+        apiFetch<InboxListResponse>("/api/inbox?limit=1")
+          .then((res) => {
+            if (!cancelled) setInboxUnreplied(res.summary.unreplied_count);
+          })
+          .catch(() => {});
+      }
+    }
+
+    window.addEventListener(INBOX_UPDATED_EVENT, handleInboxUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(INBOX_UPDATED_EVENT, handleInboxUpdated);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -239,6 +278,7 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
         <nav className="flex flex-col gap-1" aria-label="Workspace sections">
           {items.map(({ href, label, icon: Icon }) => {
             const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+            const showInboxCount = href === "/inbox" && inboxUnreplied > 0;
             return (
               <Link
                 key={href}
@@ -246,14 +286,28 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
                 onClick={() => setMobileOpen(false)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors",
+                  "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors",
                   active
                     ? "bg-primary text-primary-foreground"
                     : "text-muted hover:bg-surface-muted hover:text-foreground",
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{label}</span>
+                </span>
+                {showInboxCount && (
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center justify-center rounded-full border px-1.5 py-0.5 font-mono text-[11px] leading-4 font-semibold tabular-nums",
+                      active
+                        ? "border-amber-600/35 bg-amber-400 text-zinc-950"
+                        : "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                    )}
+                  >
+                    {inboxUnreplied}
+                  </span>
+                )}
               </Link>
             );
           })}
