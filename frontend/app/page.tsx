@@ -469,8 +469,8 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
+      <div className="grid gap-4 lg:grid-cols-[65fr_35fr]">
+        <div className="min-w-0 space-y-4">
           <DashboardActivityChart
             items={reportItems}
             period={period}
@@ -543,7 +543,7 @@ export default function DashboardPage() {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Card className="p-4 space-y-3.5">
             <h2 className="text-sm font-semibold">Workspace Quotas &amp; Limits</h2>
             <QuotaRow
@@ -585,9 +585,8 @@ export default function DashboardPage() {
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="truncate text-xs font-medium">{draft.text}</p>
-                      <p className="text-[11px] text-muted">
-                        {draft.channelName} · {draft.rank_score}/100 ·{" "}
-                        {formatKolkataDateTime(draft.created_at)}
+                      <p className="font-mono text-[11px] text-muted tabular-nums">
+                        {draft.channelName} · {draft.rank_score}/100
                       </p>
                     </div>
                     <Button

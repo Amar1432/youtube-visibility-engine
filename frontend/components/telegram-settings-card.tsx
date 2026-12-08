@@ -197,11 +197,24 @@ export function TelegramSettingsCard({
               {settings.bot_username ? "Replace token" : "Connect bot"}
             </Button>
           </div>
-          <p id="telegram-token-help" className="text-xs text-muted">
-            {settings.bot_username
-              ? "Replacing the token requires pairing the private chat again."
-              : "1. Message @BotFather on Telegram  2. Send /newbot  3. Paste the bot token here to link."}
-          </p>
+          {settings.bot_username ? (
+            <p id="telegram-token-help" className="text-xs text-muted">
+              Replacing the token requires pairing the private chat again.
+            </p>
+          ) : (
+            <div
+              id="telegram-token-help"
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-surface-muted/40 px-3 py-2 text-xs text-muted"
+            >
+              <span>
+                1. Message <span className="font-mono text-foreground">@BotFather</span> on Telegram
+              </span>
+              <span>
+                2. Send <span className="font-mono text-foreground">/newbot</span>
+              </span>
+              <span>3. Paste the bot token here to link.</span>
+            </div>
+          )}
         </form>
       )}
 

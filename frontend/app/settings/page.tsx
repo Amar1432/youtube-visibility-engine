@@ -139,7 +139,7 @@ export default function SettingsPage() {
   const tgPill = telegramBadgeLabel(telegramStatus);
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Settings</h1>
@@ -214,24 +214,22 @@ export default function SettingsPage() {
 
         {settings?.connected ? (
           <div className="space-y-3 border-t border-border pt-3.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs font-medium text-muted">
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-muted/40 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-4">
+              <p className="shrink-0 text-xs font-medium text-muted">
                 Daily capacity used today (Asia/Kolkata)
               </p>
-              <div className="flex items-center gap-3">
+              <div
+                className="h-2 min-w-[120px] flex-1 overflow-hidden rounded-full bg-surface-muted"
+                aria-hidden="true"
+              >
                 <div
-                  className="h-1.5 w-40 overflow-hidden rounded-full bg-surface-muted sm:w-52"
-                  aria-hidden="true"
-                >
-                  <div
-                    className="h-full rounded-full bg-emerald-500 transition-all"
-                    style={{ width: `${usagePct}%` }}
-                  />
-                </div>
-                <span className="text-xs tabular-nums text-muted">
-                  {usedCount} of {dailyLimit} published ({usagePct}%)
-                </span>
+                  className="h-full rounded-full bg-emerald-500 transition-all"
+                  style={{ width: `${usagePct}%` }}
+                />
               </div>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted">
+                {usedCount} of {dailyLimit} published ({usagePct}%)
+              </span>
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

@@ -319,18 +319,20 @@ export function QueueVideoCard({
                 <div
                   key={c.id}
                   className={cn(
-                    "rounded-lg border border-l-2 p-3.5 space-y-2.5",
+                    "space-y-2.5 rounded-lg border border-l-[3px] p-3.5",
                     commentCardAccent(c.state),
                   )}
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge className="capitalize">{c.tone}</Badge>
-                    <Badge tone={commentTone(c.state)}>{formatStateLabel(c.state)}</Badge>
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                      <ScoreRing score={c.rank_score} state={c.state} />
-                      <span>{c.rank_score}/100 (AI estimate)</span>
-                    </span>
-                    <span className="text-xs text-muted">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge className="capitalize">{c.tone}</Badge>
+                      <Badge tone={commentTone(c.state)}>{formatStateLabel(c.state)}</Badge>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                        <ScoreRing score={c.rank_score} state={c.state} />
+                        <span>{c.rank_score}/100 (AI estimate)</span>
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs text-muted tabular-nums">
                       Created {formatKolkataDateTime(c.created_at)}
                     </span>
                   </div>

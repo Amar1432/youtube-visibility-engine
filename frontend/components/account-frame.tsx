@@ -1,6 +1,7 @@
-import { Lock, Play, Radio, ShieldCheck, Sparkles } from "lucide-react";
+import { Lock, Radio, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrandLogo } from "@/components/brand-logo";
 import { Badge } from "@/components/ui";
 
 export function AccountFrame({
@@ -23,15 +24,7 @@ export function AccountFrame({
           backgroundSize: "24px 24px",
         }}
       >
-        <Link
-          href="/welcome"
-          className="flex w-fit items-center gap-2.5 text-[15px] font-semibold tracking-tight text-foreground"
-        >
-          <span className="grid size-7 shrink-0 place-items-center rounded-md bg-red-600 text-white">
-            <Play aria-hidden="true" className="size-3.5 fill-current" />
-          </span>
-          YouTube Visibility Engine
-        </Link>
+        <BrandLogo href="/welcome" label="YouTube Visibility Engine" size={28} />
 
         <div className="my-auto max-w-md space-y-6 py-10">
           <h2 className="text-2xl font-semibold leading-tight tracking-tight text-foreground text-balance">
@@ -92,15 +85,12 @@ export function AccountFrame({
       </section>
 
       <section className="flex flex-col items-center justify-center p-5 sm:p-10">
-        <Link
+        <BrandLogo
           href="/welcome"
-          className="mb-6 flex items-center gap-2.5 text-[15px] font-semibold tracking-tight text-foreground lg:hidden"
-        >
-          <span className="grid size-7 shrink-0 place-items-center rounded-md bg-red-600 text-white">
-            <Play aria-hidden="true" className="size-3.5 fill-current" />
-          </span>
-          YouTube Visibility Engine
-        </Link>
+          label="YouTube Visibility Engine"
+          size={26}
+          className="mb-6 lg:hidden"
+        />
 
         <div className="w-full max-w-md rounded-xl border border-border bg-surface px-5 py-6 shadow-xs sm:p-7">
           <h1 id="account-title" className="text-xl font-semibold tracking-tight sm:text-2xl">

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -11,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
 import { Badge, buttonVariants } from "@/components/ui";
 
 const STEPS = [
@@ -39,16 +41,7 @@ export default function WelcomePage() {
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <Link
-            href="/welcome"
-            className="inline-flex items-center gap-2 font-semibold tracking-tight"
-            aria-label="Visibility Engine home"
-          >
-            <span className="flex size-7 items-center justify-center rounded-md bg-red-600 text-white">
-              <Play className="size-3.5 fill-current" aria-hidden="true" />
-            </span>
-            <span className="text-[15px]">Visibility Engine</span>
-          </Link>
+          <BrandLogo href="/welcome" size={28} />
 
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="Main navigation">
             <a
@@ -111,9 +104,14 @@ export default function WelcomePage() {
                 <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-zinc-50">
                   <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="flex size-5 items-center justify-center rounded bg-red-600 text-white">
-                        <Play className="size-3 fill-current" aria-hidden="true" />
-                      </span>
+                      <Image
+                        src="/logo.webp"
+                        alt=""
+                        width={20}
+                        height={20}
+                        unoptimized
+                        className="shrink-0"
+                      />
                       <span className="text-xs font-medium text-zinc-50">Visibility Engine</span>
                     </div>
                     <span className="text-xs text-zinc-400">Approval Queue</span>

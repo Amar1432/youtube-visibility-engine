@@ -591,91 +591,95 @@ export default function ReportsPage() {
                   <article
                     key={item.id}
                     className={cn(
-                      "space-y-2.5 border-l-2 px-4 py-3.5 transition-colors hover:bg-surface-muted/30",
+                      "space-y-3 border-l-[3px] p-4 transition-colors hover:bg-surface-muted/30",
                       rowAccentClass(item.state),
                     )}
                   >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-medium text-muted">{item.channel_name}</span>
-                        <span className="text-muted" aria-hidden="true">
-                          ·
-                        </span>
-                        <Badge tone={reportTone(item.state)}>
-                          {formatStateLabel(item.state)}
-                        </Badge>
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-4",
-                            tonePillClass(item.tone),
-                          )}
-                        >
-                          {formatToneLabel(item.tone)}
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted">
-                          <ScoreRing score={item.rank_score} state={item.state} />
-                          <span className="tabular-nums">{item.rank_score}/100 AI score</span>
-                        </span>
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-medium text-muted">{item.channel_name}</span>
+                          <span className="text-muted" aria-hidden="true">
+                            ·
+                          </span>
+                          <Badge tone={reportTone(item.state)}>
+                            {formatStateLabel(item.state)}
+                          </Badge>
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-4",
+                              tonePillClass(item.tone),
+                            )}
+                          >
+                            {formatToneLabel(item.tone)}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted">
+                            <ScoreRing score={item.rank_score} state={item.state} />
+                            <span className="tabular-nums">{item.rank_score}/100 AI score</span>
+                          </span>
+                        </div>
+
+                        <p className="text-[13.5px] leading-relaxed text-foreground">
+                          {item.text}
+                        </p>
+
+                        <p className="font-mono text-xs text-muted tabular-nums">
+                          Created {formatKolkataDateTime(item.created_at)}
+                          {item.approved_at
+                            ? ` → Approved ${formatKolkataDateTime(item.approved_at)}`
+                            : ""}
+                          {item.posted_at
+                            ? ` → Posted ${formatKolkataDateTime(item.posted_at)}`
+                            : ""}
+                          {item.youtube_comment_id
+                            ? ` · YouTube ID: ${item.youtube_comment_id}`
+                            : ""}
+                        </p>
                       </div>
 
-                      <a
-                        href={item.video_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={videoTitle}
-                        className="inline-flex w-fit max-w-full shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-muted/40 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted"
-                      >
-                        <MonitorPlay className="h-3.5 w-3.5 shrink-0 text-muted" />
-                        <span className="max-w-[240px] truncate">{videoTitle}</span>
-                        <ExternalLink className="h-3 w-3 shrink-0 text-muted" />
-                      </a>
-                    </div>
-
-                    <p className="text-[13.5px] leading-relaxed text-foreground">{item.text}</p>
-
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-xs text-muted">
-                        Created {formatKolkataDateTime(item.created_at)}
-                        {item.approved_at
-                          ? ` → Approved ${formatKolkataDateTime(item.approved_at)}`
-                          : ""}
-                        {item.posted_at
-                          ? ` → Posted ${formatKolkataDateTime(item.posted_at)}`
-                          : ""}
-                        {item.youtube_comment_id
-                          ? ` · YouTube ID: ${item.youtube_comment_id}`
-                          : ""}
-                      </p>
-
-                      {needsReview && (
-                        <Link
-                          href="/queue"
-                          className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
-                        >
-                          Review
-                          <ArrowRight className="h-3 w-3" />
-                        </Link>
-                      )}
-                      {canPublish && (
-                        <Link
-                          href="/queue"
-                          className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
-                        >
-                          Publish
-                          <ArrowRight className="h-3 w-3" />
-                        </Link>
-                      )}
-                      {threadUrl && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-col lg:items-end">
                         <a
-                          href={threadUrl}
+                          href={item.video_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
+                          title={videoTitle}
+                          className="inline-flex w-fit max-w-full shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-muted/40 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted"
                         >
-                          View Thread
-                          <ExternalLink className="h-3 w-3" />
+                          <MonitorPlay className="h-3.5 w-3.5 shrink-0 text-muted" />
+                          <span className="max-w-[240px] truncate">{videoTitle}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0 text-muted" />
                         </a>
-                      )}
+
+                        {needsReview && (
+                          <Link
+                            href="/queue"
+                            className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
+                          >
+                            Review
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        )}
+                        {canPublish && (
+                          <Link
+                            href="/queue"
+                            className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
+                          >
+                            Publish
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        )}
+                        {threadUrl && (
+                          <a
+                            href={threadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
+                          >
+                            View Thread
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
                     </div>
 
                     {item.last_error && (

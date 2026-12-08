@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   LayoutDashboard,
+  ListChecks,
   ListVideo,
   LogOut,
   Menu,
@@ -14,11 +15,11 @@ import {
   Radio,
   Settings,
   Shield,
-  ListChecks,
   Sun,
   X,
 } from "lucide-react";
 import { apiFetch, User } from "@/lib/api";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui";
 import { AccountFrame } from "@/components/account-frame";
 import { SignInForm } from "@/components/sign-in-form";
@@ -129,7 +130,10 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
       <AccountFrame title="Sign in" description="Open your workspace to follow channels and review drafts.">
         <SignInForm onSignedIn={setUser} />
         <p className="mt-5 border-t border-border pt-5 text-sm text-muted">
-          New here? <Link href="/register" className="text-foreground underline underline-offset-4">Create an account</Link>
+          New here?{" "}
+          <Link href="/register" className="text-foreground underline underline-offset-4">
+            Create an account
+          </Link>
         </p>
       </AccountFrame>
     );
@@ -143,13 +147,18 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
     ...(user.is_superadmin ? [{ href: "/admin", label: "Admin", icon: Shield }] : []),
   ];
 
+  const workspaceLabel =
+    user.workspace_id === 1
+      ? "Main Workspace"
+      : user.workspace_id !== null
+        ? `Workspace #${user.workspace_id}`
+        : "Legacy Scope";
+
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between p-3">
-      <div>
-        <div className="flex items-center justify-between px-2.5 py-1.5">
-          <span className="text-[13px] font-semibold tracking-tight">
-            Visibility Engine
-          </span>
+    <div className="flex h-full flex-col justify-between p-4">
+      <div className="space-y-4">
+        <div className="flex items-center justify-between px-1">
+          <BrandLogo href="/" size={26} onClick={() => setMobileOpen(false)} />
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
@@ -159,33 +168,39 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
             <X className="h-4 w-4" />
           </button>
         </div>
-        <nav className="mt-3 space-y-0.5">
+
+        <div className="flex h-8 items-center gap-2 rounded-md border border-border bg-surface-muted/50 px-2.5 text-xs font-medium text-foreground">
+          <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span className="truncate">{workspaceLabel}</span>
+        </div>
+
+        <nav className="flex flex-col gap-1" aria-label="Workspace sections">
           {items.map(({ href, label, icon: Icon }) => {
-            const active =
-              href === "/" ? pathname === "/" : pathname.startsWith(href);
+            const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
             return (
               <Link
                 key={href}
                 href={href}
                 onClick={() => setMobileOpen(false)}
+                aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors",
+                  "flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors",
                   active
                     ? "bg-primary text-primary-foreground"
                     : "text-muted hover:bg-surface-muted hover:text-foreground",
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                {label}
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{label}</span>
               </Link>
             );
           })}
         </nav>
       </div>
 
-      <div className="space-y-2 border-t border-border pt-3">
-        <div className="flex items-center justify-between px-2 text-xs text-muted">
-          <span className="truncate">Signed in as {user.username}</span>
+      <div className="space-y-2 border-t border-border pt-4">
+        <div className="flex items-center justify-between px-1 text-xs text-muted">
+          <span className="truncate">Signed in as {user.username || "member"}</span>
           <button
             type="button"
             onClick={toggleQuickTheme}
@@ -199,10 +214,10 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-start"
+          className="h-8 w-full justify-start"
           onClick={handleLogout}
         >
-          <LogOut className="h-3.5 w-3.5" />
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
           Sign out
         </Button>
       </div>
@@ -211,12 +226,12 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-2.5 md:hidden">
-        <span className="text-[13px] font-semibold">Visibility Engine</span>
+      <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
+        <BrandLogo href="/" size={24} />
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-surface-muted"
+          className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-surface-muted/60 text-muted hover:bg-surface-muted hover:text-foreground"
           aria-label="Open navigation"
         >
           <Menu className="h-4 w-4" />
@@ -225,22 +240,19 @@ function PrivateShell({ children, pathname }: { children: React.ReactNode; pathn
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
-          <div
-            className="fixed inset-0 bg-black/50"
-            onClick={() => setMobileOpen(false)}
-          />
+          <div className="fixed inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
           <aside className="relative z-10 w-60 border-r border-border bg-surface">
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      <aside className="hidden w-56 shrink-0 border-r border-border bg-surface md:block">
+      <aside className="hidden w-60 shrink-0 border-r border-border bg-surface md:block">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      <main className="flex-1 p-4 md:p-6">
-        <div className="mx-auto max-w-5xl">{children}</div>
+      <main className="min-w-0 flex-1 px-4 py-6 lg:px-8">
+        <div className="mx-auto max-w-7xl">{children}</div>
       </main>
     </div>
   );
