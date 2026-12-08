@@ -4,7 +4,7 @@
 
 The private MVP serves one admin. Follow the [approved SaaS requirements](SAAS_PRD.md) and [SaaS delivery plan](SAAS_TASKS.md) for the conversion. [PRD.md](PRD.md) records the baseline. Keep public registration closed during migration. Resolve private data, jobs and integration credentials through the owning workspace.
 
-Monitoring and drafting must work without OAuth. Publishing starts disabled. Approval records the exact text. Only a separate Publish confirmation authorizes a YouTube write.
+Monitoring and drafting must work without OAuth. Publishing starts disabled. Web approval records the exact text and requires a separate Publish confirmation; approving via a verified Approve button in the paired private Telegram chat also auto-schedules publishing when Google OAuth publishing is enabled (or leaves the draft approved otherwise).
 
 ## Engineering guidelines
 

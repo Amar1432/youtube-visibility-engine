@@ -17,7 +17,7 @@ In **Settings → YouTube Publishing Account**, connect Google and choose the Yo
 
 Use a dedicated bot created through BotFather. Open **Settings → Telegram alerts**, enter the bot token, and generate a pairing code. Send the command in a private chat with the bot, then check and confirm the detected destination in Settings. The code expires after ten minutes. Once connected, send a test alert and set preferences for draft-ready and reply alerts. Replacing a bot token requires pairing the chat again.
 
-Draft alerts can include **Approve**, **Reject** and a link to the web review queue. Review buttons expire after two days. To post an approved draft, sign in and confirm publishing in the queue. Bots connected before Telegram review was added can deliver alerts with a queue link. Reconnect and pair the bot in Settings to enable review buttons.
+Draft alerts can include **Approve**, **Reject** and a link to the web review queue. Review buttons expire after two days. Tapping **Approve** in Telegram saves approval and automatically schedules publishing using your workspace delay when Google OAuth is connected and publishing is enabled (otherwise leaving the draft approved for web confirmation). Bots connected before Telegram review was added can deliver alerts with a queue link. Reconnect and pair the bot in Settings to enable review buttons.
 
 Telegram must be able to reach `PUBLIC_BASE_URL` over HTTPS. The app registers a workspace-specific webhook and encrypts the bot token with `TOKEN_ENCRYPTION_KEY`. [Telegram Bot API webhooks](https://core.telegram.org/bots/api#setwebhook)
 

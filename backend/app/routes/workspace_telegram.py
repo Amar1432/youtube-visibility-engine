@@ -16,9 +16,15 @@ from app.auth import WorkspaceRead, WorkspaceWrite
 from app.config import get_settings
 from app.db import get_db
 from app.models import TelegramBinding
-from app.routes.comments import perform_approve_comment, perform_reject_comment
+from app.routes.comments import (
+    perform_approve_comment,
+    perform_reject_comment,
+    schedule_approved_comment,
+)
 from app.security import token_digest
+from app.services.app_settings import get_or_create_app_settings
 from app.services.oauth import OAuthError, decrypt_token, encrypt_token
+from app.services.publishing import lock_publish_scope
 from app.services.telegram import TelegramError, telegram_api
 from app.services.workspace_telegram import REVIEW_LIFETIME, parse_review_data, record_update
 from app.services.workspace_videos import lock_workspace
@@ -423,17 +429,59 @@ async def _review_from_telegram(
         else:
             action, comment_id = review
             try:
+                if action == "a":
+                    # Match the canonical lock order in publish_comment to prevent deadlocks.
+                    await db.execute(
+                        select(func.pg_advisory_xact_lock(func.hashtext("global publish budget")))
+                    )
+                    await lock_publish_scope(db, binding.workspace_id)
                 async with db.begin_nested():
                     if action == "a":
-                        await perform_approve_comment(
+                        comment = await perform_approve_comment(
                             db, comment_id, workspace_id=binding.workspace_id, commit=False
                         )
-                        text = "Draft approved. Open the web queue to confirm publishing."
                     else:
                         await perform_reject_comment(
                             db, comment_id, workspace_id=binding.workspace_id, commit=False
                         )
                         text = "Draft rejected."
+                if action == "a":
+                    app_settings = await get_or_create_app_settings(db, binding.workspace_id)
+                    delay = app_settings.publish_delay_seconds
+                    try:
+                        async with db.begin_nested():
+                            scheduled = await schedule_approved_comment(
+                                db,
+                                comment.id,
+                                workspace_id=binding.workspace_id,
+                                delay_seconds=delay,
+                                require_confirmation=False,
+                                acquire_locks=False,
+                                commit=False,
+                            )
+                        channel_label = scheduled.posting_identity or "connected channel"
+                        msg = (
+                            f"Draft approved & scheduled to post in {delay}s as {channel_label}."
+                        )
+                        text = msg[:200]
+                    except HTTPException as exc:
+                        detail = str(exc.detail)
+                        if exc.status_code == 429:
+                            text = (
+                                "Draft approved. Daily publishing limit reached;"
+                                " confirm in the web queue."
+                            )
+                        elif "Enable YouTube publishing" in detail:
+                            text = (
+                                "Draft approved. Enable YouTube publishing"
+                                " in Settings to auto-schedule."
+                            )
+                        elif "already exists" in detail:
+                            text = (
+                                "Draft approved. Another post is already active for this video."
+                            )
+                        else:
+                            text = "Draft approved. Open the web queue to confirm publishing."
             except HTTPException:
                 text = "This draft can no longer be reviewed here. Open the web queue."
             await db.commit()

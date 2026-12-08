@@ -12,9 +12,18 @@ from app.config import get_settings
 from app.db import async_session_factory
 from app.jobs import process_pending_videos
 from app.main import app
-from app.models import Comment, CommentReply, TelegramAlert, TelegramBinding, TelegramUpdate
+from app.models import (
+    AppSettings,
+    Comment,
+    CommentReply,
+    OAuthAccount,
+    TelegramAlert,
+    TelegramBinding,
+    TelegramUpdate,
+)
 from app.security import token_digest
 from app.services.oauth import decrypt_token
+from app.services.publishing import dispatch_due_comments
 from app.services.replies import sync_comment_replies
 from app.services.telegram import TelegramError, telegram_api
 from app.services.workspace_telegram import _review_data, deliver_telegram_alerts, enqueue_alert
@@ -537,3 +546,87 @@ async def test_legacy_buttons_and_commands_are_retired_on_workspace_webhooks(cli
         assert comment.state == "pending_review"
         assert comment.approved_at is None
         assert comment.due_at is None
+
+
+async def test_telegram_approve_auto_schedules_when_enabled_and_falls_back_cleanly(
+    client, monkeypatch
+):
+    telegram = FakeTelegram(monkeypatch)
+    [[first_id], _] = await seed_queue()
+    headers = await sign_in(client, username="legacy")
+    hook = await connect_chat(client, headers, telegram, FIRST_TOKEN, 900)
+    now = datetime.now(UTC)
+
+    async with async_session_factory.begin() as db:
+        first_comment = await db.get(Comment, first_id)
+        acc = await db.scalar(
+            select(OAuthAccount).where(OAuthAccount.workspace_id == first_comment.workspace_id)
+        )
+        acc.publishing_enabled = False
+        db.add(
+            AppSettings(
+                workspace_id=first_comment.workspace_id,
+                publish_delay_seconds=45,
+            )
+        )
+
+    async with async_session_factory() as db:
+        first_binding = await db.scalar(
+            select(TelegramBinding).where(TelegramBinding.bot_id == 501)
+        )
+
+    # Publishing disabled -> keeps draft in approved state with Settings instruction.
+    approve_disabled = _review_data(first_binding, "a", first_id)
+    disabled_resp = await click(client, hook, approve_disabled, 200)
+    assert disabled_resp.status_code == 200
+    assert "enable youtube publishing in settings" in disabled_resp.json()["text"].lower()
+    async with async_session_factory() as db:
+        first = await db.get(Comment, first_id)
+        assert first.state == "approved"
+        assert first.due_at is None
+
+    # Enable publishing and reset first comment to test direct Approve -> auto-schedule.
+    async with async_session_factory.begin() as db:
+        first = await db.get(Comment, first_id)
+        first.state = "pending_review"
+        first.approved_at = None
+        first.approved_text = None
+        acc = await db.scalar(
+            select(OAuthAccount).where(OAuthAccount.workspace_id == first.workspace_id)
+        )
+        acc.publishing_enabled = True
+
+    before = datetime.now(UTC)
+    approve_enabled = _review_data(first_binding, "a", first_id)
+    first_click, duplicate_click = await asyncio.gather(
+        click(client, hook, approve_enabled, 201),
+        click(client, hook, approve_enabled, 201),
+    )
+    assert {r.json()["text"] for r in (first_click, duplicate_click)} == {
+        "Draft approved & scheduled to post in 45s as Poster 0.",
+        "This review was already handled.",
+    }
+
+    async with async_session_factory() as db:
+        scheduled = await db.get(Comment, first_id)
+        assert scheduled.state == "scheduled"
+        assert scheduled.confirmed_text == scheduled.text
+        assert scheduled.posting_channel_id == "UC_POSTER_0"
+        assert scheduled.posting_identity == "Poster 0"
+        assert before + timedelta(seconds=40) <= scheduled.due_at <= datetime.now(UTC) + timedelta(
+            seconds=60
+        )
+
+    # Make it due now and verify scheduler dispatches cleanly to YouTube.
+    post_mock = AsyncMock(return_value="yt_from_telegram_1")
+    monkeypatch.setattr("app.services.publishing.post_top_level_comment", post_mock)
+    async with async_session_factory.begin() as db:
+        scheduled = await db.get(Comment, first_id)
+        scheduled.due_at = now - timedelta(seconds=5)
+    async with async_session_factory() as db:
+        assert await dispatch_due_comments(db, include_legacy=False) == 1
+    post_mock.assert_awaited_once()
+    async with async_session_factory() as db:
+        posted = await db.get(Comment, first_id)
+        assert posted.state == "posted"
+        assert posted.youtube_comment_id == "yt_from_telegram_1"

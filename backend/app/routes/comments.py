@@ -783,23 +783,28 @@ async def preview_publish_comment(
     )
 
 
-@router.post("/{comment_id}/publish", response_model=CommentResponse)
-async def publish_comment(
+async def schedule_approved_comment(
+    db: AsyncSession,
     comment_id: int,
-    payload: PublishCommentRequest,
-    workspace_id: WorkspaceWrite,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
-    """Reserve capacity and schedule the exact version confirmed in the web queue."""
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("global publish budget"))))
+    *,
+    workspace_id: int | None,
+    delay_seconds: int,
+    confirmation: str | None = None,
+    require_confirmation: bool = True,
+    acquire_locks: bool = True,
+    commit: bool = True,
+) -> Comment:
+    """Reserve daily publish capacity and schedule an approved comment for dispatch."""
+    if acquire_locks:
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("global publish budget"))))
     comment, account = await _publish_target(db, comment_id, workspace_id, lock=True)
-    if not payload.confirmation or not matches_publish_confirmation(
-        payload.confirmation, comment, account
+    if require_confirmation and (
+        not confirmation or not matches_publish_confirmation(confirmation, comment, account)
     ):
         raise HTTPException(
             status_code=409, detail="Publish confirmation changed or expired. Open Publish again."
         )
-    due_at = datetime.now(UTC) + timedelta(seconds=payload.delay_seconds)
+    due_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
     platform, ws_limits = await get_workspace_limits(db, workspace_id)
     used = await count_daily_capacity_used(db, account.posting_channel_id, now_utc=due_at)
     global_used = await count_daily_capacity_used(db, None, now_utc=due_at)
@@ -816,8 +821,29 @@ async def publish_comment(
     comment.posting_authorization_version = account.authorization_version
     comment.due_at = due_at
     comment.last_error = None
-    await db.commit()
-    await db.refresh(comment)
+    if commit:
+        await db.commit()
+        await db.refresh(comment)
+    return comment
+
+
+@router.post("/{comment_id}/publish", response_model=CommentResponse)
+async def publish_comment(
+    comment_id: int,
+    payload: PublishCommentRequest,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CommentResponse:
+    """Reserve capacity and schedule the exact version confirmed in the web queue."""
+    comment = await schedule_approved_comment(
+        db,
+        comment_id,
+        workspace_id=workspace_id,
+        delay_seconds=payload.delay_seconds,
+        confirmation=payload.confirmation,
+        require_confirmation=True,
+        commit=True,
+    )
     return _to_comment_response(comment)
 
 
