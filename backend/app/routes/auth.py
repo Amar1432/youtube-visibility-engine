@@ -15,7 +15,7 @@ from app.auth import (
 )
 from app.config import get_settings
 from app.db import get_db
-from app.models import User, Workspace, YouTubeOAuthAttempt
+from app.models import GoogleLoginAttempt, User, Workspace, YouTubeOAuthAttempt
 from app.schemas import LoginRequest, LoginResponse, StatusResponse, UserResponse
 from app.security import (
     LoginRateLimiter,
@@ -155,6 +155,12 @@ async def logout(
     settings = get_settings()
     access_token = request.cookies.get(settings.access_cookie_name)
     if access_token:
+        await db.execute(
+            delete(GoogleLoginAttempt).where(
+                GoogleLoginAttempt.user_id == user.id,
+                GoogleLoginAttempt.session_digest == token_digest(access_token),
+            )
+        )
         await db.execute(
             delete(YouTubeOAuthAttempt).where(
                 YouTubeOAuthAttempt.user_id == user.id,

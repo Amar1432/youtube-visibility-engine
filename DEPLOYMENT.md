@@ -116,7 +116,7 @@ Fill in `.env` with placeholders replaced by your real values:
 - `ADMIN_USERNAME=admin`, `ADMIN_PASSWORD=<strong-password>`
 - `YOUTUBE_API_KEY=<google-api-key>`
 - `NEBIUS_API_KEY=<nebius-api-key>`, `NEBIUS_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017`
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional; required only for publishing)
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (required for Google sign-in and optional YouTube publishing)
 - `SMTP_HOST`, `SMTP_PORT=587`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` (STARTTLS relay for email verification and password recovery)
 - `SUPPORT_CONTACT` (email address or URL shown on `/privacy` before opening signup)
 - `TLS_CERTS_DIR=./deploy/certs`
@@ -143,6 +143,7 @@ Fill in `.env` with placeholders replaced by your real values:
 3. Create a **Web application** OAuth 2.0 Client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
 4. Add authorized redirect URI:
    - `https://your-domain.example/api/oauth/youtube/callback`
+   - `https://your-domain.example/api/auth/google/callback` (Google sign-in)
 5. WebSub channel upload notifications use:
    - `https://your-domain.example/webhook`
 

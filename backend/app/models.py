@@ -735,3 +735,24 @@ class InboxReplyDraft(Base):
     )
 
     inbox_comment: Mapped[InboxComment] = relationship(back_populates="drafts")
+
+
+class GoogleLoginIdentity(Base):
+    """Google OpenID subject linked to an application account."""
+
+    __tablename__ = "google_login_identities"
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+
+
+class GoogleLoginAttempt(Base):
+    """Short-lived, single-use browser-bound OpenID authorization attempt."""
+
+    __tablename__ = "google_login_attempts"
+    state_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    browser_digest: Mapped[str] = mapped_column(String(64))
+    encrypted_verifier: Mapped[str | None] = mapped_column(Text)
+    nonce: Mapped[str] = mapped_column(String(64))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    session_digest: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

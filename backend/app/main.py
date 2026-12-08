@@ -16,6 +16,7 @@ from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
 from app.routes.channels import router as channels_router
 from app.routes.comments import router as comments_router
+from app.routes.google_login import router as google_login_router
 from app.routes.inbox import router as inbox_router
 from app.routes.oauth import router as oauth_router
 from app.routes.settings import router as settings_router
@@ -36,7 +37,7 @@ class _OAuthAccessFilter(logging.Filter):
             target = record.args[2]
             if isinstance(target, str):
                 path = target.partition("?")[0].rstrip("/")
-                return path != "/api/oauth/youtube/callback"
+                return path not in {"/api/oauth/youtube/callback", "/api/auth/google/callback"}
         return True
 
 
@@ -88,6 +89,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router)
+api_router.include_router(google_login_router)
 api_router.include_router(accounts_router)
 api_router.include_router(channels_router)
 api_router.include_router(videos_router)

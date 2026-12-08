@@ -15,7 +15,7 @@
 | Topic | First release |
 | --- | --- |
 | Account model | One owner and one personal workspace per account, plus a single operator superadmin. Free registration with operator-configured global defaults and per-workspace limit overrides. Paid plans, billing, team invitations and multi-admin roles remain deferred. |
-| Google | Email/password for app access and optional Google OAuth for publishing. One active posting channel per workspace. A posting channel can be linked to only one workspace at a time. |
+| Google | Email/password and Google sign-in for app access; Google signup follows the registration switch and capacity limits. Existing accounts link Google only after the owner signs in. Google OAuth for YouTube publishing is a separate optional connection. One active posting channel per workspace. A posting channel can be linked to only one workspace at a time. |
 | Multiple users following the same channel | Share public feed delivery and metadata retrieval. Each follower gets private settings, processing, drafts and review history. |
 | Posting on the same video | Different users may each explicitly post once using distinct identities. Enforce one successful top-level post per workspace/video **and** per posting-channel/video across reconnects. Keep the existing 20-per-posting-channel daily cap and Asia/Kolkata calendar. |
 | Telegram | Bring your own bot and pair one private chat. Allow alerts and draft review. Approving via a verified private Telegram button auto-schedules publishing when Google OAuth publishing is enabled (falling back to approved if disconnected, disabled, or capped). Defer group chats. |

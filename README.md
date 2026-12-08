@@ -6,7 +6,7 @@ The SaaS delivery plan includes the offline legacy ownership migration and resto
 
 ## SaaS account setup
 
-The FastAPI backend owns app sign-in and password recovery. The legacy admin can still sign in with a username. New accounts use verified email and choose their password when they redeem the verification link. Google OAuth is a separate connection for YouTube publishing.
+The FastAPI backend owns app sign-in and password recovery. The legacy admin can still sign in with a username. New accounts use verified email and choose their password when they redeem the verification link. Google sign-in is available for app access. Existing users must sign in first and link their Google account in Settings. Google OAuth for YouTube publishing is a separate connection. Google-only users can use password recovery to set a password for password-confirmed account actions.
 
 Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables in `.env.example`. Email links use `PUBLIC_BASE_URL`. Keep `REGISTRATION_ENABLED=false` in production until release acceptance. Test signup and recovery on a disposable deployment with `REGISTRATION_ENABLED=true`. Start at `/register`. After verification and sign-in, open **Workspace setup** to follow your first channel and continue to the approval queue. The migrated admin can add a verified address from **Settings**.
 
@@ -135,6 +135,7 @@ The frontend can be installed from a supported browser's install menu or added t
 2. Configure the OAuth consent screen (`https://www.googleapis.com/auth/youtube.force-ssl`) and create a **Web application** OAuth client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
 3. Register the OAuth callback URI:
    - `https://your-domain.example/api/oauth/youtube/callback`
+   - `https://your-domain.example/api/auth/google/callback` (Google sign-in; requests only OpenID and email)
 4. WebSub notifications use the public callback:
    - `https://your-domain.example/webhook`
 

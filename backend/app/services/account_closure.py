@@ -11,6 +11,8 @@ from app.models import (
     Channel,
     Comment,
     CommentReply,
+    GoogleLoginAttempt,
+    GoogleLoginIdentity,
     InboxComment,
     InboxReplyDraft,
     OAuthAccount,
@@ -44,6 +46,8 @@ async def close_account(db: AsyncSession, user_id: int) -> None:
     user.email_verified_at = None
     user.username = None
 
+    await db.execute(delete(GoogleLoginIdentity).where(GoogleLoginIdentity.user_id == user.id))
+    await db.execute(delete(GoogleLoginAttempt).where(GoogleLoginAttempt.user_id == user.id))
     await db.execute(delete(YouTubeOAuthAttempt).where(YouTubeOAuthAttempt.user_id == user.id))
     link_filter = AccountLink.user_id == user.id
     if old_email is not None:

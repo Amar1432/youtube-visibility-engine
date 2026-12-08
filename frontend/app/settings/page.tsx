@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Monitor, Moon, Palette, Play, RefreshCw, Sun, Trash2 } from "lucide-react";
 import { applyColorScheme } from "@/components/app-shell";
+import { GoogleSignInCard } from "@/components/google-sign-in-card";
 import { AccountEmailForm } from "@/components/account-email-form";
 import { AutomationSettingsCard } from "@/components/automation-settings-card";
 import { CloseAccountCard } from "@/components/close-account-card";
@@ -312,6 +313,8 @@ export default function SettingsPage() {
           <AccountEmailForm purpose="enroll" />
         </Card>
       )}
+
+      <GoogleSignInCard />
 
       <AutomationSettingsCard
         initialSettings={settings}
