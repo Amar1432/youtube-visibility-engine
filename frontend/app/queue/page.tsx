@@ -2,7 +2,15 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, ChevronRight, ChevronsUpDown, Play, Search, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  ChevronsUpDown,
+  Play,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { QueueVideoCard, type PublishPreview } from "@/components/queue-video-card";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import {
@@ -66,20 +74,20 @@ function QueueContent() {
   const searchParams = useSearchParams();
   const requestedVideo = searchParams.get("video")?.trim() ?? "";
   const attemptedVideoFallbackRef = useRef<Set<string>>(new Set());
+  const clearDialogRef = useRef<HTMLDialogElement>(null);
 
   const [groups, setGroups] = useState<CommentGroup[]>([]);
   const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
   const [selectedChannelId, setSelectedChannelId] = useState<number | "all">("all");
   const [stateFilter, setStateFilter] = useState<StateFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [collapsedChannels, setCollapsedChannels] = useState<Record<number, boolean>>({});
-  const [collapsedVideos, setCollapsedVideos] = useState<Record<number, boolean>>({});
+  const [channelExpanded, setChannelExpanded] = useState<Record<number, boolean>>({});
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
@@ -170,12 +178,22 @@ function QueueContent() {
     router.replace(qs ? `/queue?${qs}` : "/queue", { scroll: false });
   }
 
+  useEffect(() => {
+    const dialog = clearDialogRef.current;
+    if (!dialog) return;
+    if (clearModalOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!clearModalOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [clearModalOpen]);
+
   async function handleClearQueue() {
     setClearing(true);
     setError(null);
     try {
       await apiFetch<{ cleared: number }>("/api/comments/clear", { method: "POST" });
-      setConfirmClear(false);
+      setClearModalOpen(false);
       setPreview(null);
       setEditingId(null);
       await loadQueue(requestedVideo);
@@ -406,21 +424,31 @@ function QueueContent() {
       .filter((bucket) => bucket.groups.length > 0);
   }, [allChannelBuckets, activeChannelId, requestedVideo, stateFilter, normalizedSearch]);
 
-  const visibleVideoIds = useMemo(
-    () => visibleBuckets.flatMap((bucket) => bucket.groups.map((g) => g.video_id)),
-    [visibleBuckets],
-  );
-  const allVideosCollapsed =
-    visibleVideoIds.length > 0 && visibleVideoIds.every((id) => Boolean(collapsedVideos[id]));
+  const isFilteredView =
+    activeChannelId !== "all" ||
+    hasVideoFilter ||
+    Boolean(normalizedSearch) ||
+    stateFilter !== "all";
 
-  function toggleAllVideos() {
-    const nextState = !allVideosCollapsed;
-    setCollapsedVideos((prev) => {
-      const copy = { ...prev };
-      for (const id of visibleVideoIds) {
-        copy[id] = nextState;
+  function isBucketExpanded(bucket: ChannelBucket, index: number): boolean {
+    if (isFilteredView) {
+      return channelExpanded[bucket.channelId] ?? true;
+    }
+    return channelExpanded[bucket.channelId] ?? index === 0;
+  }
+
+  const anyChannelExpanded = visibleBuckets.some((bucket, idx) =>
+    isBucketExpanded(bucket, idx),
+  );
+
+  function toggleAllChannels() {
+    const nextExpanded = !anyChannelExpanded;
+    setChannelExpanded((prev) => {
+      const next = { ...prev };
+      for (const bucket of visibleBuckets) {
+        next[bucket.channelId] = nextExpanded;
       }
-      return copy;
+      return next;
     });
   }
 
@@ -428,74 +456,51 @@ function QueueContent() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
+      <header className="flex flex-col justify-between gap-4 pb-1 lg:flex-row lg:items-end">
+        <div className="max-w-2xl space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
               Approval Queue
             </h1>
-            {totalPending > 0 && <Badge tone="warning">{totalPending} pending</Badge>}
+            {totalPending > 0 && (
+              <Badge tone="warning" className="rounded-full px-2">
+                {totalPending} pending
+              </Badge>
+            )}
           </div>
-          <p className="text-[13px] text-muted">
+          <p className="text-[13px] text-muted text-pretty">
             Review ranked comment alternatives grouped by channel and video. Approval saves a
             decision; only an explicit Publish confirmation authorizes a YouTube write.
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 sm:w-auto sm:shrink-0">
-          <Card className="px-3.5 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-              Channels
-            </div>
-            <p className="mt-1 text-lg font-semibold leading-none">
+        <div className="grid shrink-0 grid-cols-3 gap-2">
+          <Card className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2 sm:px-3">
+            <span className="truncate text-xs font-medium text-muted">Channels</span>
+            <p className="text-lg font-semibold leading-6 tabular-nums">
               {allChannelBuckets.length}
             </p>
           </Card>
-          <Card className="px-3.5 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              Pending Review
+          <Card className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2 sm:px-3">
+            <div className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+              <span className="truncate text-xs font-medium text-muted">Pending</span>
             </div>
-            <p className="mt-1 text-lg font-semibold leading-none">{totalPending}</p>
+            <p className="text-lg font-semibold leading-6 tabular-nums">{totalPending}</p>
           </Card>
-          <Card className="px-3.5 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              Approved Drafts
+          <Card className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2 sm:px-3">
+            <div className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+              <span className="truncate text-xs font-medium text-muted">Approved</span>
             </div>
-            <p className="mt-1 text-lg font-semibold leading-none">{totalApproved}</p>
+            <p className="text-lg font-semibold leading-6 tabular-nums">{totalApproved}</p>
           </Card>
         </div>
-      </div>
+      </header>
 
       {error && (
         <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
-        </Card>
-      )}
-
-      {!loading && groups.length > 0 && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-3.5">
-          <p className="text-[13px] text-muted">
-            {confirmClear
-              ? "Reject all pending and approved drafts across all channels, including drafts outside the current filters? Scheduled posts and history will be kept."
-              : "Clear pending and approved drafts from the queue."}
-          </p>
-          <div className="flex gap-2">
-            {confirmClear && (
-              <Button variant="outline" onClick={() => setConfirmClear(false)} disabled={clearing}>
-                Cancel
-              </Button>
-            )}
-            <Button
-              variant={confirmClear ? "destructive" : "outline"}
-              disabled={clearing || busyId !== null}
-              onClick={() => confirmClear ? handleClearQueue() : setConfirmClear(true)}
-            >
-              {clearing ? "Clearing..." : confirmClear ? "Confirm clear" : "Clear queue"}
-            </Button>
-          </div>
         </Card>
       )}
 
@@ -517,36 +522,27 @@ function QueueContent() {
         </Card>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-            <div
-              className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-surface-muted/60 p-1"
-              role="group"
-              aria-label="Filter by channel"
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant={activeChannelId === "all" ? "primary" : "ghost"}
-                onClick={() => handleChannelSelect("all")}
+          <Card className="flex flex-col justify-between gap-2 p-2.5 lg:flex-row lg:items-center">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <Select
+                id="queue-channel-filter"
+                aria-label="Filter by channel"
+                value={activeChannelId === "all" ? "all" : String(activeChannelId)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  handleChannelSelect(val === "all" ? "all" : Number(val));
+                }}
+                className="w-full sm:w-44"
               >
-                All channels ({groups.length})
-              </Button>
-              {allChannelBuckets.map((bucket) => (
-                <Button
-                  key={bucket.channelId}
-                  type="button"
-                  size="sm"
-                  variant={activeChannelId === bucket.channelId ? "primary" : "ghost"}
-                  onClick={() => handleChannelSelect(bucket.channelId)}
-                >
-                  <span>{bucket.channelName}</span>
-                  <span className="opacity-75">({bucket.groups.length})</span>
-                </Button>
-              ))}
-            </div>
+                <option value="all">All channels ({allChannelBuckets.length})</option>
+                {allChannelBuckets.map((bucket) => (
+                  <option key={bucket.channelId} value={String(bucket.channelId)}>
+                    {bucket.channelName} ({bucket.groups.length})
+                  </option>
+                ))}
+              </Select>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+              <div className="relative w-full min-w-0 sm:w-52">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
                 <Input
                   id="queue-search"
@@ -557,12 +553,13 @@ function QueueContent() {
                   className="pl-8"
                 />
               </div>
+
               <Select
                 id="queue-video-filter"
                 aria-label="Filter by video"
                 value={videoSelectValue}
                 onChange={(e) => setVideoFilter(e.target.value)}
-                className="w-56"
+                className="w-full sm:w-52"
               >
                 <option value="all">All videos ({channelScopedGroups.length})</option>
                 {hasVideoFilter && !matchedVideoGroup && (
@@ -576,12 +573,13 @@ function QueueContent() {
                   </option>
                 ))}
               </Select>
+
               <Select
                 id="queue-state-filter"
                 aria-label="Filter drafts by state"
                 value={stateFilter}
                 onChange={(e) => setStateFilter(e.target.value as StateFilter)}
-                className="w-40"
+                className="flex-1 sm:w-40 sm:flex-none"
               >
                 <option value="all">All draft states</option>
                 <option value="pending_review">Needs review</option>
@@ -590,25 +588,45 @@ function QueueContent() {
                 <option value="attention">Uncertain / Failed</option>
                 <option value="posted">Posted</option>
               </Select>
+
               {hasVideoFilter && (
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="default"
                   onClick={() => setVideoFilter("all")}
                 >
                   <X className="h-3.5 w-3.5" />
                   Show all videos
                 </Button>
               )}
-              {!hasVideoFilter && visibleVideoIds.length > 0 && (
-                <Button type="button" variant="outline" size="sm" onClick={toggleAllVideos}>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              {!hasVideoFilter && visibleBuckets.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="default"
+                  onClick={toggleAllChannels}
+                >
                   <ChevronsUpDown className="h-3.5 w-3.5" />
-                  {allVideosCollapsed ? "Expand all" : "Collapse all"}
+                  {anyChannelExpanded ? "Collapse all" : "Expand all"}
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="default"
+                disabled={clearing || busyId !== null}
+                className="border-red-500/40 bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-400"
+                onClick={() => setClearModalOpen(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {clearing ? "Clearing..." : "Clear queue"}
+              </Button>
             </div>
-          </div>
+          </Card>
 
           {visibleBuckets.length === 0 ? (
             <Card className="flex flex-wrap items-center justify-between gap-3 p-5 text-[13px] text-muted">
@@ -628,56 +646,71 @@ function QueueContent() {
               )}
             </Card>
           ) : (
-            <div className="space-y-4">
-              {visibleBuckets.map((bucket) => {
-                const isChannelCollapsed =
-                  activeChannelId === "all" &&
-                  !hasVideoFilter &&
-                  Boolean(collapsedChannels[bucket.channelId]);
+            <Card className="flex flex-col divide-y divide-border overflow-hidden">
+              {visibleBuckets.map((bucket, index) => {
+                const isExpanded = isBucketExpanded(bucket, index);
                 return (
-                  <Card key={bucket.channelId} className="overflow-hidden">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-4 py-2.5">
+                  <section key={bucket.channelId} className="flex flex-col">
+                    <div
+                      className={
+                        isExpanded
+                          ? "flex flex-wrap items-center justify-between gap-2 bg-surface-muted/40 px-3.5 py-2.5"
+                          : "flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-surface-muted/30"
+                      }
+                    >
                       <button
                         type="button"
                         onClick={() =>
-                          setCollapsedChannels((prev) => ({
+                          setChannelExpanded((prev) => ({
                             ...prev,
-                            [bucket.channelId]: !isChannelCollapsed,
+                            [bucket.channelId]: !isExpanded,
                           }))
                         }
-                        className="inline-flex items-center gap-2 text-left text-sm font-semibold tracking-tight hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                        aria-expanded={!isChannelCollapsed}
+                        className="inline-flex min-w-0 items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        aria-expanded={isExpanded}
                       >
-                        <span className="inline-flex h-5 w-7 items-center justify-center rounded bg-red-600 text-white">
-                          <Play className="h-2.5 w-2.5 fill-current" />
+                        <span
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-red-600 text-white"
+                          aria-hidden="true"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
                         </span>
-                        <span>{bucket.channelName}</span>
+                        <h2 className="truncate text-sm font-semibold">{bucket.channelName}</h2>
+                        <span className="whitespace-nowrap text-xs font-medium text-muted">
+                          · {bucket.groups.length}{" "}
+                          {bucket.groups.length === 1 ? "video" : "videos"}
+                        </span>
                       </button>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge>
-                          {bucket.groups.length}{" "}
-                          {bucket.groups.length === 1 ? "video" : "videos"}
-                        </Badge>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         {bucket.pendingCount > 0 && (
-                          <Badge tone="warning">{bucket.pendingCount} pending</Badge>
+                          <Badge tone="warning" className="rounded-full px-2 text-[11px]">
+                            {bucket.pendingCount} pending
+                          </Badge>
                         )}
                         {bucket.approvedCount > 0 && (
-                          <Badge tone="success">{bucket.approvedCount} approved</Badge>
+                          <Badge tone="success" className="rounded-full px-2 text-[11px]">
+                            {bucket.approvedCount} approved
+                          </Badge>
                         )}
                         <button
                           type="button"
                           onClick={() =>
-                            setCollapsedChannels((prev) => ({
+                            setChannelExpanded((prev) => ({
                               ...prev,
-                              [bucket.channelId]: !isChannelCollapsed,
+                              [bucket.channelId]: !isExpanded,
                             }))
                           }
-                          aria-label={isChannelCollapsed ? "Expand channel" : "Collapse channel"}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground"
+                          aria-label={
+                            isExpanded
+                              ? `Collapse ${bucket.channelName}`
+                              : `Expand ${bucket.channelName}`
+                          }
+                          aria-expanded={isExpanded}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                         >
-                          {isChannelCollapsed ? (
-                            <ChevronRight className="h-4 w-4" />
+                          {isExpanded ? (
+                            <ChevronUp className="h-4 w-4" />
                           ) : (
                             <ChevronDown className="h-4 w-4" />
                           )}
@@ -685,19 +718,12 @@ function QueueContent() {
                       </div>
                     </div>
 
-                    {!isChannelCollapsed && (
-                      <div className="divide-y divide-border">
+                    {isExpanded && (
+                      <div className="divide-y divide-border border-t border-border">
                         {bucket.groups.map((group) => (
                           <QueueVideoCard
                             key={group.video_id}
                             group={group}
-                            collapsed={!hasVideoFilter && Boolean(collapsedVideos[group.video_id])}
-                            onToggleCollapse={() =>
-                              setCollapsedVideos((prev) => ({
-                                ...prev,
-                                [group.video_id]: !prev[group.video_id],
-                              }))
-                            }
                             canPublish={canPublish}
                             postingChannelId={pubSettings?.posting_channel_id}
                             postingChannelName={pubSettings?.posting_channel_name}
@@ -736,13 +762,54 @@ function QueueContent() {
                         ))}
                       </div>
                     )}
-                  </Card>
+                  </section>
                 );
               })}
-            </div>
+            </Card>
           )}
         </div>
       )}
+
+      <dialog
+        ref={clearDialogRef}
+        aria-labelledby="clear-queue-modal-title"
+        onClose={() => setClearModalOpen(false)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !clearing) setClearModalOpen(false);
+        }}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-foreground shadow-xl backdrop:bg-black/60"
+      >
+        <div className="space-y-4 p-5">
+          <div className="space-y-1.5">
+            <h2 id="clear-queue-modal-title" className="text-[15px] font-semibold">
+              Clear pending queue?
+            </h2>
+            <p className="text-[13px] leading-relaxed text-muted">
+              This will reject all {totalPending + totalApproved} pending and approved comment
+              drafts across your review queue (including drafts outside the current filters).
+              Scheduled posts and history will remain untouched.
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={clearing}
+              onClick={() => setClearModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={clearing}
+              onClick={handleClearQueue}
+            >
+              {clearing ? "Clearing..." : "Clear pending items"}
+            </Button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

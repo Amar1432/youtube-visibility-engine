@@ -4,8 +4,6 @@ import Image from "next/image";
 import { useState } from "react";
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   Pencil,
   Play,
@@ -29,8 +27,6 @@ export interface PublishPreview {
 
 interface QueueVideoCardProps {
   group: CommentGroup;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
   canPublish: boolean;
   postingChannelId?: string | null;
   postingChannelName?: string | null;
@@ -76,15 +72,15 @@ function commentTone(state: string) {
 
 function commentCardAccent(state: string) {
   if (state === "approved" || state === "posted") {
-    return "border-emerald-500/25 border-l-emerald-500 bg-emerald-500/[0.04]";
+    return "border-border border-l-emerald-500 bg-surface";
   }
   if (state === "pending_review" || state === "scheduled" || state === "publishing") {
-    return "border-amber-500/25 border-l-amber-500 bg-amber-500/[0.04]";
+    return "border-border border-l-amber-500 bg-surface";
   }
   if (state === "failed" || state === "uncertain") {
-    return "border-red-500/30 border-l-red-500 bg-red-500/[0.04]";
+    return "border-red-500/35 border-l-red-500 bg-surface";
   }
-  return "border-border border-l-border bg-surface-muted/30";
+  return "border-border border-l-border bg-surface";
 }
 
 function formatStateLabel(state: string): string {
@@ -173,8 +169,6 @@ function ScoreRing({ score, state }: { score: number; state: string }) {
 
 export function QueueVideoCard({
   group,
-  collapsed,
-  onToggleCollapse,
   canPublish,
   postingChannelId,
   postingChannelName,
@@ -210,22 +204,22 @@ export function QueueVideoCard({
   ].filter((t): t is string => Boolean(t && t.trim()));
 
   return (
-    <div className="p-4 space-y-3.5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+    <div className="space-y-4 p-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
           <a
             href={group.video_url}
             target="_blank"
             rel="noreferrer"
             aria-label={`Watch ${group.title || group.youtube_video_id} on YouTube`}
-            className="group relative aspect-video w-28 shrink-0 overflow-hidden rounded-md border border-border bg-surface-muted sm:w-32"
+            className="group relative aspect-video w-full shrink-0 overflow-hidden rounded-md border border-border bg-surface-muted sm:w-36"
           >
             {!thumbFailed ? (
               <Image
                 src={`https://i.ytimg.com/vi/${group.youtube_video_id}/mqdefault.jpg`}
                 alt={group.title || group.youtube_video_id}
-                width={128}
-                height={72}
+                width={144}
+                height={81}
                 unoptimized
                 onError={() => setThumbFailed(true)}
                 className="h-full w-full object-cover transition-transform group-hover:scale-105"
@@ -243,10 +237,10 @@ export function QueueVideoCard({
           </a>
 
           <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="text-sm font-semibold leading-snug sm:text-[15px]">
+            <h3 className="text-[15px] font-semibold leading-snug">
               {group.title || group.youtube_video_id}
             </h3>
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted tabular-nums">
               Published {formatKolkataDateTime(group.published_at)} ·{" "}
               {group.view_count !== null
                 ? `${group.view_count.toLocaleString()} views`
@@ -256,7 +250,7 @@ export function QueueVideoCard({
             {tags.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {tags.map((tag) => (
-                  <Badge key={tag} tone="neutral">
+                  <Badge key={tag} tone="neutral" className="rounded-full px-2">
                     {tag}
                   </Badge>
                 ))}
@@ -266,83 +260,85 @@ export function QueueVideoCard({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {summary.pending > 0 && <Badge tone="warning">{summary.pending} pending</Badge>}
-          {summary.approved > 0 && <Badge tone="success">{summary.approved} approved</Badge>}
-          {summary.scheduled > 0 && <Badge tone="warning">{summary.scheduled} scheduled</Badge>}
-          {summary.attention > 0 && <Badge tone="danger">{summary.attention} attention</Badge>}
-          {summary.posted > 0 && <Badge tone="success">{summary.posted} posted</Badge>}
+          {summary.pending > 0 && (
+            <Badge tone="warning" className="rounded-full px-2">
+              {summary.pending} pending
+            </Badge>
+          )}
+          {summary.approved > 0 && (
+            <Badge tone="success" className="rounded-full px-2">
+              {summary.approved} approved
+            </Badge>
+          )}
+          {summary.scheduled > 0 && (
+            <Badge tone="warning" className="rounded-full px-2">
+              {summary.scheduled} scheduled
+            </Badge>
+          )}
+          {summary.attention > 0 && (
+            <Badge tone="danger" className="rounded-full px-2">
+              {summary.attention} attention
+            </Badge>
+          )}
+          {summary.posted > 0 && (
+            <Badge tone="success" className="rounded-full px-2">
+              {summary.posted} posted
+            </Badge>
+          )}
           <a
             href={group.video_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-muted transition-colors hover:bg-surface-muted hover:text-foreground"
           >
             Open video
-            <ExternalLink className="h-3 w-3" />
+            <ExternalLink className="h-3 w-3" aria-hidden="true" />
           </a>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onToggleCollapse}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? (
-              <>
-                <span>Expand video</span>
-                <ChevronDown className="h-3.5 w-3.5" />
-              </>
-            ) : (
-              <>
-                <span>Hide</span>
-                <ChevronUp className="h-3.5 w-3.5" />
-              </>
-            )}
-          </Button>
         </div>
       </div>
 
-      {!collapsed && (
-        <div className="space-y-3 pt-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Suggested comment alternatives
-          </p>
+      <div className="space-y-3">
+        <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+          Suggested comment alternatives
+        </p>
 
-          <div className="space-y-2.5">
-            {group.comments.map((c) => {
-              const isEditing = editingId === c.id;
-              const confirmation =
-                preview?.commentId === c.id && c.state === "approved" ? preview : null;
-              const isRecovering = recoveryCommentId === c.id;
-              const isBusy = busyId === c.id;
-              const isLocked = [
-                "scheduled",
-                "publishing",
-                "uncertain",
-                "posted",
-              ].includes(c.state);
+        <div className="space-y-2.5">
+          {group.comments.map((c) => {
+            const isEditing = editingId === c.id;
+            const confirmation =
+              preview?.commentId === c.id && c.state === "approved" ? preview : null;
+            const isRecovering = recoveryCommentId === c.id;
+            const isBusy = busyId === c.id;
+            const isLocked = [
+              "scheduled",
+              "publishing",
+              "uncertain",
+              "posted",
+            ].includes(c.state);
 
-              return (
-                <div
-                  key={c.id}
-                  className={cn(
-                    "space-y-2.5 rounded-lg border border-l-[3px] p-3.5",
-                    commentCardAccent(c.state),
-                  )}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge className="capitalize">{c.tone}</Badge>
-                      <Badge tone={commentTone(c.state)}>{formatStateLabel(c.state)}</Badge>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums">
-                        <ScoreRing score={c.rank_score} state={c.state} />
-                        <span>{c.rank_score}/100 (AI estimate)</span>
-                      </span>
-                    </div>
-                    <span className="font-mono text-xs text-muted tabular-nums">
-                      Created {formatKolkataDateTime(c.created_at)}
+            return (
+              <article
+                key={c.id}
+                className={cn(
+                  "flex flex-col gap-3 rounded-lg border border-l-[3px] p-4",
+                  commentCardAccent(c.state),
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge className="rounded-full px-2 capitalize">{c.tone}</Badge>
+                    <Badge tone={commentTone(c.state)} className="rounded-full px-2">
+                      {formatStateLabel(c.state)}
+                    </Badge>
+                    <span className="ml-1 inline-flex items-center gap-1.5 font-mono text-xs text-foreground tabular-nums">
+                      <ScoreRing score={c.rank_score} state={c.state} />
+                      <span>{c.rank_score}/100 (AI estimate)</span>
                     </span>
                   </div>
+                  <span className="font-mono text-xs text-muted tabular-nums">
+                    Created {formatKolkataDateTime(c.created_at)}
+                  </span>
+                </div>
 
                   {isEditing ? (
                     <div className="space-y-2">
@@ -410,7 +406,7 @@ export function QueueVideoCard({
                       {c.state === "pending_review" && (
                         <Button
                           size="sm"
-                          variant="secondary"
+                          variant="primary"
                           disabled={isBusy}
                           onClick={() => onAction(c.id, "approve")}
                         >
@@ -594,7 +590,7 @@ export function QueueVideoCard({
                       </div>
                     </div>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
@@ -608,7 +604,7 @@ export function QueueVideoCard({
           >
             <Input
               id={`custom-comment-${group.video_id}`}
-              aria-label="Custom comment"
+              aria-label={`Write a custom comment for ${group.title || group.youtube_video_id}`}
               placeholder="+ Write a custom comment for this video..."
               value={customText}
               onChange={(e) => onCustomTextChange(e.target.value)}
@@ -625,7 +621,6 @@ export function QueueVideoCard({
             </Button>
           </form>
         </div>
-      )}
     </div>
   );
 }

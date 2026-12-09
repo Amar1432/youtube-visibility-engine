@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -29,7 +30,7 @@ import {
   InboxVideoFilterItem,
   notifyInboxUpdated,
 } from "@/lib/api";
-import { Badge, Button, Card, Input, Select, Textarea } from "@/components/ui";
+import { Badge, Button, buttonVariants, Card, Input, Select, Textarea } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 type StatusFilter =
@@ -211,7 +212,10 @@ export default function InboxPage() {
 
   const [publishPreview, setPublishPreview] = useState<InboxPublishPreview | null>(null);
   const [publishingReply, setPublishingReply] = useState<boolean>(false);
+  const [mobileStudioOpen, setMobileStudioOpen] = useState<boolean>(false);
   const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const lastRowRef = useRef<HTMLButtonElement | null>(null);
+  const studioBackBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -277,6 +281,39 @@ export default function InboxPage() {
       dialog.close();
     }
   }, [publishPreview]);
+
+  useEffect(() => {
+    if (!mobileStudioOpen) return;
+    const isMobileViewport = () => window.matchMedia("(max-width: 1023px)").matches;
+    if (isMobileViewport()) {
+      document.body.classList.add("overflow-hidden");
+      studioBackBtnRef.current?.focus();
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !publishPreview && isMobileViewport()) {
+        setMobileStudioOpen(false);
+        lastRowRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.classList.remove("overflow-hidden");
+    };
+  }, [mobileStudioOpen, publishPreview]);
+
+  function handleSelectComment(commentId: number, rowEl: HTMLButtonElement | null) {
+    lastRowRef.current = rowEl;
+    setSelectedId(commentId);
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setMobileStudioOpen(true);
+    }
+  }
+
+  function handleCloseMobileStudio() {
+    setMobileStudioOpen(false);
+    lastRowRef.current?.focus();
+  }
 
   function replaceCommentInList(updated: InboxCommentItem) {
     setItems((prev) => {
@@ -572,7 +609,7 @@ export default function InboxPage() {
         </div>
       )}
 
-      <Card className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+      <Card className="flex flex-col gap-2 p-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <Select
             aria-label="Filter by video"
@@ -637,38 +674,41 @@ export default function InboxPage() {
           </Select>
         </div>
 
-        {confirmIgnoreAll ? (
-          <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          {confirmIgnoreAll ? (
+            <>
+              <Button
+                type="button"
+                size="default"
+                variant="outline"
+                onClick={() => setConfirmIgnoreAll(false)}
+                disabled={busyKey === "ignore-all"}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="default"
+                variant="danger"
+                onClick={handleMarkAllIgnored}
+                disabled={busyKey === "ignore-all"}
+              >
+                {busyKey === "ignore-all" ? "Ignoring..." : "Confirm Ignore All"}
+              </Button>
+            </>
+          ) : (
             <Button
               type="button"
-              size="default"
               variant="outline"
-              onClick={() => setConfirmIgnoreAll(false)}
-              disabled={busyKey === "ignore-all"}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
               size="default"
-              variant="danger"
-              onClick={handleMarkAllIgnored}
-              disabled={busyKey === "ignore-all"}
+              className="w-full sm:w-auto"
+              onClick={() => setConfirmIgnoreAll(true)}
+              disabled={summary.unreplied_count === 0}
             >
-              {busyKey === "ignore-all" ? "Ignoring..." : "Confirm Ignore All"}
+              Mark all ignored
             </Button>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="default"
-            onClick={() => setConfirmIgnoreAll(true)}
-            disabled={summary.unreplied_count === 0}
-          >
-            Mark all ignored
-          </Button>
-        )}
+          )}
+        </div>
       </Card>
 
       {loading && items.length === 0 ? (
@@ -734,7 +774,7 @@ export default function InboxPage() {
                     key={comment.id}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedId(comment.id)}
+                    onClick={(e) => handleSelectComment(comment.id, e.currentTarget)}
                     className={cn(
                       "flex w-full cursor-pointer flex-col gap-1.5 border-l-[3px] p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                       rowBorderAccent(comment.status),
@@ -797,9 +837,41 @@ export default function InboxPage() {
             </div>
           </Card>
 
-          {/* RIGHT PANE — Selected Comment Thread & AI Reply Studio */}
+          {/* RIGHT PANE — Selected Comment Thread & AI Reply Studio (Desktop split / Mobile modal) */}
           {selectedComment && (
-            <Card className="space-y-4 p-4">
+            <div
+              id="reply-studio-pane"
+              role={mobileStudioOpen ? "dialog" : undefined}
+              aria-modal={mobileStudioOpen ? true : undefined}
+              aria-labelledby={mobileStudioOpen ? "studio-comment-author" : undefined}
+              className={cn(
+                "flex-col gap-4 bg-surface text-foreground lg:flex lg:rounded-lg lg:border lg:border-border lg:p-4 lg:shadow-xs",
+                mobileStudioOpen
+                  ? "fixed inset-0 z-50 flex overflow-y-auto p-4 pb-6 lg:static lg:z-auto lg:overflow-visible"
+                  : "hidden lg:flex",
+              )}
+            >
+              {/* Mobile Modal Top Bar (hidden on lg+) */}
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-3 lg:hidden">
+                <button
+                  ref={studioBackBtnRef}
+                  type="button"
+                  onClick={handleCloseMobileStudio}
+                  className={buttonVariants({ variant: "outline", size: "default" })}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>Back to comments</span>
+                </button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Close comment thread"
+                  onClick={handleCloseMobileStudio}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </div>
               {/* Video Context Strip */}
               <div className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-muted/50 p-2.5 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 items-center gap-3">
@@ -865,7 +937,7 @@ export default function InboxPage() {
                     >
                       {getInitials(selectedComment.author_display_name)}
                     </span>
-                    <span className="text-xs font-semibold">
+                    <span id="studio-comment-author" className="text-xs font-semibold">
                       {selectedComment.author_display_name}
                     </span>
                     <Badge
@@ -1265,7 +1337,7 @@ export default function InboxPage() {
                   </div>
                 </div>
               </div>
-            </Card>
+            </div>
           )}
         </div>
       )}
