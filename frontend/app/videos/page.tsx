@@ -480,7 +480,7 @@ export default function VideosPage() {
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
                     {comments.length > 0 && (
                       <Link
-                        href="/queue"
+                        href={`/queue?video=${v.id}`}
                         className={buttonVariants({ variant: "primary", size: "sm" })}
                       >
                         Review Drafts

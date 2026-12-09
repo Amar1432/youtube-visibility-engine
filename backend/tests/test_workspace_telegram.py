@@ -20,6 +20,7 @@ from app.models import (
     TelegramAlert,
     TelegramBinding,
     TelegramUpdate,
+    Video,
 )
 from app.security import token_digest
 from app.services.oauth import decrypt_token
@@ -326,9 +327,14 @@ async def test_shared_upload_alerts_and_review_are_isolated_and_replay_safe(clie
         await deliver_telegram_alerts()
         [(first_token, first_alert), (second_token, second_alert)] = telegram.deliveries()
         assert (first_token, second_token) == (FIRST_TOKEN, SECOND_TOKEN)
+        async with async_session_factory() as db:
+            video = await db.scalar(select(Video))
+            assert video is not None
         for payload in (first_alert, second_alert):
             assert payload["chat_id"] == 900 and DRAFT_TEXT in payload["text"]
-            assert payload["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith("/queue")
+            assert payload["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith(
+                f"/queue?video={video.id}"
+            )
 
         first_buttons = first_alert["reply_markup"]["inline_keyboard"][0]
         second_buttons = second_alert["reply_markup"]["inline_keyboard"][0]
@@ -447,6 +453,7 @@ async def test_reply_alerts_respect_preferences_and_stop_retrying(client, monkey
         await deliver_telegram_alerts()
         token, payload = telegram.deliveries()[-1]
         assert token == FIRST_TOKEN and "A new reply" in payload["text"]
+        assert "/queue?video=" in payload["reply_markup"]["inline_keyboard"][-1][0]["url"]
         assert (await client.get(PATH)).json()["last_error"] is None
         async with async_session_factory() as db:
             reply = await db.scalar(
@@ -465,14 +472,15 @@ async def test_pending_alerts_recheck_pairing_preferences_and_old_webhooks(clien
         async with async_session_factory.begin() as db:
             comment = await db.get(Comment, comment_id)
             await enqueue_alert(db, comment.workspace_id, "drafts", comment.video_id)
+            return comment.video_id
 
-    await queue_drafts()
+    video_id = await queue_drafts()
     # A previously registered message-only webhook still delivers the queue link.
     async with async_session_factory.begin() as db:
         await db.execute(update(TelegramBinding).values(review_callbacks_enabled=False))
     await deliver_telegram_alerts()
     assert telegram.deliveries()[0][1]["reply_markup"]["inline_keyboard"] == [
-        [{"text": "Open review queue", "url": "https://app.example.test/queue"}]
+        [{"text": "Open review queue", "url": f"https://app.example.test/queue?video={video_id}"}]
     ]
     await queue_drafts()
     await client.patch(PATH, headers=headers, json={"draft_alerts": False, "reply_alerts": True})

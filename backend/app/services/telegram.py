@@ -122,7 +122,7 @@ async def send_drafts_alert(
 
     settings = get_settings()
     video_url = f"https://www.youtube.com/watch?v={youtube_video_id}"
-    queue_url = f"{settings.public_base_url.rstrip('/')}/queue"
+    queue_url = f"{settings.public_base_url.rstrip('/')}/queue?video={youtube_video_id}"
 
     lines = [
         f"New video from {channel_name}",

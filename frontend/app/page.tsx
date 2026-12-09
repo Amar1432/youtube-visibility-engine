@@ -528,7 +528,7 @@ export default function DashboardPage() {
                           <Badge tone="neutral">{v.processingState}</Badge>
                         )}
                         <Link
-                          href="/queue"
+                          href={`/queue?video=${v.videoId}`}
                           className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium hover:bg-surface-muted"
                         >
                           Review Drafts

@@ -678,7 +678,7 @@ export default function ReportsPage() {
 
                         {needsReview && (
                           <Link
-                            href="/queue"
+                            href={`/queue?video=${item.video_id}`}
                             className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
                           >
                             Review
@@ -687,7 +687,7 @@ export default function ReportsPage() {
                         )}
                         {canPublish && (
                           <Link
-                            href="/queue"
+                            href={`/queue?video=${item.video_id}`}
                             className="inline-flex h-7 w-fit items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-surface-muted"
                           >
                             Publish

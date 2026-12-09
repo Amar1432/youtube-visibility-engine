@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, ChevronsUpDown, Play, Search } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ChevronDown, ChevronRight, ChevronsUpDown, Play, Search, X } from "lucide-react";
 import { QueueVideoCard, type PublishPreview } from "@/components/queue-video-card";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import {
@@ -55,7 +56,17 @@ function matchesSearch(group: CommentGroup, query: string): boolean {
   return hay.includes(query);
 }
 
-export default function QueuePage() {
+function matchesVideoFilter(group: CommentGroup, videoFilter: string): boolean {
+  if (!videoFilter || videoFilter === "all") return true;
+  return String(group.video_id) === videoFilter || group.youtube_video_id === videoFilter;
+}
+
+function QueueContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedVideo = searchParams.get("video")?.trim() ?? "";
+  const attemptedVideoFallbackRef = useRef<Set<string>>(new Set());
+
   const [groups, setGroups] = useState<CommentGroup[]>([]);
   const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,14 +89,32 @@ export default function QueuePage() {
   const [recoveryYtId, setRecoveryYtId] = useState("");
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
 
-  async function loadQueue() {
+  const loadQueue = useCallback(async (targetVideo?: string) => {
     setLoading(true);
     try {
       const [data, settings] = await Promise.all([
-        apiFetch<CommentGroup[]>("/api/comments"),
+        apiFetch<CommentGroup[]>("/api/comments?limit=100"),
         apiFetch<PublishingSettings>("/api/settings"),
       ]);
-      setGroups(data);
+      let merged = data;
+      const trimmed = targetVideo?.trim() ?? "";
+      if (
+        trimmed &&
+        /^\d+$/.test(trimmed) &&
+        !data.some((g) => String(g.video_id) === trimmed)
+      ) {
+        attemptedVideoFallbackRef.current.add(trimmed);
+        const extra = await apiFetch<CommentGroup[]>(
+          `/api/comments?video_id=${encodeURIComponent(trimmed)}`,
+        );
+        if (extra.length > 0) {
+          merged = [
+            ...data,
+            ...extra.filter((g) => !data.some((d) => d.video_id === g.video_id)),
+          ];
+        }
+      }
+      setGroups(merged);
       setPubSettings(settings);
       setError(null);
     } catch (err) {
@@ -93,11 +122,53 @@ export default function QueuePage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    loadQueue();
-  }, []);
+    loadQueue(requestedVideo);
+    // Initial load covers the active ?video param; later URL changes use the fallback effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadQueue]);
+
+  useEffect(() => {
+    if (
+      loading ||
+      !requestedVideo ||
+      !/^\d+$/.test(requestedVideo) ||
+      groups.some((g) => String(g.video_id) === requestedVideo) ||
+      attemptedVideoFallbackRef.current.has(requestedVideo)
+    ) {
+      return;
+    }
+    attemptedVideoFallbackRef.current.add(requestedVideo);
+    let cancelled = false;
+    apiFetch<CommentGroup[]>(`/api/comments?video_id=${encodeURIComponent(requestedVideo)}`)
+      .then((extra) => {
+        if (cancelled || extra.length === 0) return;
+        setGroups((prev) => {
+          const existingIds = new Set(prev.map((g) => g.video_id));
+          const additions = extra.filter((g) => !existingIds.has(g.video_id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      })
+      .catch(() => {
+        // Keep current list and show the empty-filter state if fallback lookup fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groups, loading, requestedVideo]);
+
+  function setVideoFilter(nextVideo: string) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (!nextVideo || nextVideo === "all") {
+      params.delete("video");
+    } else {
+      params.set("video", nextVideo);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/queue?${qs}` : "/queue", { scroll: false });
+  }
 
   async function handleClearQueue() {
     setClearing(true);
@@ -107,7 +178,7 @@ export default function QueuePage() {
       setConfirmClear(false);
       setPreview(null);
       setEditingId(null);
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to clear queue");
     } finally {
@@ -125,7 +196,7 @@ export default function QueuePage() {
         body: JSON.stringify({ video_id: videoId, text }),
       });
       setCustomTexts((prev) => ({ ...prev, [videoId]: "" }));
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add custom comment");
     }
@@ -141,7 +212,7 @@ export default function QueuePage() {
       await apiFetch<CommentItem>(`/api/comments/${commentId}/${action}`, {
         method: "POST",
       });
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to ${action}`);
     } finally {
@@ -179,7 +250,7 @@ export default function QueuePage() {
         }),
       });
       setPreview(null);
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setPreview(null);
       setError(err instanceof Error ? err.message : "Failed to schedule publish");
@@ -204,7 +275,7 @@ export default function QueuePage() {
       });
       setRecoveryCommentId(null);
       setRecoveryYtId("");
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to recover send");
     } finally {
@@ -221,7 +292,7 @@ export default function QueuePage() {
         body: JSON.stringify({ text: editText }),
       });
       setEditingId(null);
-      await loadQueue();
+      await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save edit");
     } finally {
@@ -282,12 +353,44 @@ export default function QueuePage() {
       : selectedChannelId;
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
+  const hasVideoFilter = Boolean(requestedVideo);
+
+  const matchedVideoGroup = useMemo(
+    () =>
+      requestedVideo
+        ? groups.find((group) => matchesVideoFilter(group, requestedVideo))
+        : undefined,
+    [groups, requestedVideo],
+  );
+
+  const channelScopedGroups = useMemo(() => {
+    if (activeChannelId === "all") return groups;
+    return groups.filter((group) => group.channel_id === activeChannelId);
+  }, [groups, activeChannelId]);
+
+  const videoSelectValue = !requestedVideo
+    ? "all"
+    : matchedVideoGroup
+      ? String(matchedVideoGroup.video_id)
+      : "__unavailable__";
+
+  function handleChannelSelect(channelId: number | "all") {
+    setSelectedChannelId(channelId);
+    if (
+      channelId !== "all" &&
+      requestedVideo &&
+      (!matchedVideoGroup || matchedVideoGroup.channel_id !== channelId)
+    ) {
+      setVideoFilter("all");
+    }
+  }
 
   const visibleBuckets = useMemo<ChannelBucket[]>(() => {
     return allChannelBuckets
       .filter((bucket) => activeChannelId === "all" || bucket.channelId === activeChannelId)
       .map((bucket) => {
         const filteredGroups = bucket.groups
+          .filter((group) => matchesVideoFilter(group, requestedVideo))
           .filter((group) => matchesSearch(group, normalizedSearch))
           .map((group) =>
             stateFilter === "all"
@@ -301,7 +404,7 @@ export default function QueuePage() {
         return { ...bucket, groups: filteredGroups };
       })
       .filter((bucket) => bucket.groups.length > 0);
-  }, [allChannelBuckets, activeChannelId, stateFilter, normalizedSearch]);
+  }, [allChannelBuckets, activeChannelId, requestedVideo, stateFilter, normalizedSearch]);
 
   const visibleVideoIds = useMemo(
     () => visibleBuckets.flatMap((bucket) => bucket.groups.map((g) => g.video_id)),
@@ -399,7 +502,19 @@ export default function QueuePage() {
       {loading ? (
         <p className="text-[13px] text-muted">Loading queue...</p>
       ) : groups.length === 0 ? (
-        <Card className="p-5 text-[13px] text-muted">No drafts awaiting review.</Card>
+        <Card className="flex flex-wrap items-center justify-between gap-3 p-5 text-[13px] text-muted">
+          <span>
+            {hasVideoFilter
+              ? "No active drafts found for the selected video."
+              : "No drafts awaiting review."}
+          </span>
+          {hasVideoFilter && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setVideoFilter("all")}>
+              <X className="h-3.5 w-3.5" />
+              Show all videos
+            </Button>
+          )}
+        </Card>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
@@ -412,7 +527,7 @@ export default function QueuePage() {
                 type="button"
                 size="sm"
                 variant={activeChannelId === "all" ? "primary" : "ghost"}
-                onClick={() => setSelectedChannelId("all")}
+                onClick={() => handleChannelSelect("all")}
               >
                 All channels ({groups.length})
               </Button>
@@ -422,7 +537,7 @@ export default function QueuePage() {
                   type="button"
                   size="sm"
                   variant={activeChannelId === bucket.channelId ? "primary" : "ghost"}
-                  onClick={() => setSelectedChannelId(bucket.channelId)}
+                  onClick={() => handleChannelSelect(bucket.channelId)}
                 >
                   <span>{bucket.channelName}</span>
                   <span className="opacity-75">({bucket.groups.length})</span>
@@ -431,7 +546,7 @@ export default function QueuePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[210px] flex-1 sm:flex-initial">
+              <div className="relative min-w-[200px] flex-1 sm:flex-initial">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
                 <Input
                   id="queue-search"
@@ -442,6 +557,25 @@ export default function QueuePage() {
                   className="pl-8"
                 />
               </div>
+              <Select
+                id="queue-video-filter"
+                aria-label="Filter by video"
+                value={videoSelectValue}
+                onChange={(e) => setVideoFilter(e.target.value)}
+                className="w-56"
+              >
+                <option value="all">All videos ({channelScopedGroups.length})</option>
+                {hasVideoFilter && !matchedVideoGroup && (
+                  <option value="__unavailable__" disabled>
+                    Selected video (not in queue)
+                  </option>
+                )}
+                {channelScopedGroups.map((group) => (
+                  <option key={group.video_id} value={String(group.video_id)}>
+                    {group.title || group.youtube_video_id}
+                  </option>
+                ))}
+              </Select>
               <Select
                 id="queue-state-filter"
                 aria-label="Filter drafts by state"
@@ -456,7 +590,18 @@ export default function QueuePage() {
                 <option value="attention">Uncertain / Failed</option>
                 <option value="posted">Posted</option>
               </Select>
-              {visibleVideoIds.length > 0 && (
+              {hasVideoFilter && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setVideoFilter("all")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Show all videos
+                </Button>
+              )}
+              {!hasVideoFilter && visibleVideoIds.length > 0 && (
                 <Button type="button" variant="outline" size="sm" onClick={toggleAllVideos}>
                   <ChevronsUpDown className="h-3.5 w-3.5" />
                   {allVideosCollapsed ? "Expand all" : "Collapse all"}
@@ -466,14 +611,29 @@ export default function QueuePage() {
           </div>
 
           {visibleBuckets.length === 0 ? (
-            <Card className="p-5 text-[13px] text-muted">
-              No drafts match the selected channel, search, or state filter.
+            <Card className="flex flex-wrap items-center justify-between gap-3 p-5 text-[13px] text-muted">
+              <span>
+                No drafts match the selected channel, video, search, or state filter.
+              </span>
+              {hasVideoFilter && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setVideoFilter("all")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Show all videos
+                </Button>
+              )}
             </Card>
           ) : (
             <div className="space-y-4">
               {visibleBuckets.map((bucket) => {
                 const isChannelCollapsed =
-                  activeChannelId === "all" && Boolean(collapsedChannels[bucket.channelId]);
+                  activeChannelId === "all" &&
+                  !hasVideoFilter &&
+                  Boolean(collapsedChannels[bucket.channelId]);
                 return (
                   <Card key={bucket.channelId} className="overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-4 py-2.5">
@@ -531,7 +691,7 @@ export default function QueuePage() {
                           <QueueVideoCard
                             key={group.video_id}
                             group={group}
-                            collapsed={Boolean(collapsedVideos[group.video_id])}
+                            collapsed={!hasVideoFilter && Boolean(collapsedVideos[group.video_id])}
                             onToggleCollapse={() =>
                               setCollapsedVideos((prev) => ({
                                 ...prev,
@@ -584,5 +744,13 @@ export default function QueuePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function QueuePage() {
+  return (
+    <Suspense fallback={<p className="text-[13px] text-muted">Loading queue...</p>}>
+      <QueueContent />
+    </Suspense>
   );
 }

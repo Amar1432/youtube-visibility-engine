@@ -451,7 +451,9 @@ async def test_legacy_telegram_alerts_and_old_actions_redirect_to_web(
         drafts=[TelegramDraftItem(tone="curious", rank_score=86, text=text)],
     )
     assert outbound_alert.await_args.kwargs["reply_markup"] == {
-        "inline_keyboard": [[{"text": "Open review queue", "url": "https://app.example.test/queue"}]]
+        "inline_keyboard": [
+            [{"text": "Open review queue", "url": "https://app.example.test/queue?video=vid_tg_1"}]
+        ]
     }
 
     _, video_id = await _seed_eligible_video("dQw4w9WgXcQ")

@@ -125,6 +125,10 @@ async def test_grouped_reads_approve_edit_and_reject_all_skips_video(
     assert [g["youtube_video_id"] for g in groups] == ["vid_newer", "vid_older"]
     assert [c["id"] for c in groups[0]["comments"]] == [c1_id, c2_id]
 
+    filtered_resp = await client.get(f"/api/comments?video_id={v_newer_id}")
+    assert filtered_resp.status_code == 200
+    assert [g["youtube_video_id"] for g in filtered_resp.json()] == ["vid_newer"]
+
     # Approve c1 -> discards c2 immediately and leaves only c1 active in queue
     assert (
         await client.post(

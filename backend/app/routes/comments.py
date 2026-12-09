@@ -156,17 +156,22 @@ async def list_comment_groups(
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    video_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[CommentGroupResponse]:
     """List Approval Queue groups newest first with active alternatives sorted by score."""
     comment_filter = and_(
         Comment.workspace_id == workspace_id, Comment.state.in_(_ACTIVE_QUEUE_STATES)
     )
     state_model = Video if workspace_id is None else WorkspaceVideo
-    rows = await db.execute(
+    stmt = (
         select_video_rows(workspace_id)
         .options(selectinload(Video.comments.and_(comment_filter)).selectinload(Comment.replies))
         .where(Video.comments.any(comment_filter))
-        .order_by(state_model.detected_at.desc(), Video.id.desc())
+    )
+    if video_id is not None:
+        stmt = stmt.where(Video.id == video_id)
+    rows = await db.execute(
+        stmt.order_by(state_model.detected_at.desc(), Video.id.desc())
         .limit(limit)
         .offset(offset)
     )

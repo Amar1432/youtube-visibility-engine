@@ -87,7 +87,7 @@ def parse_review_data(binding: TelegramBinding, data: str) -> tuple[str, int] | 
 
 async def _draft_alert(
     db: AsyncSession, alert: TelegramAlert, binding: TelegramBinding
-) -> tuple[str, list[list[dict[str, str]]]] | None:
+) -> tuple[str, list[list[dict[str, str]]], int] | None:
     comments = (
         await db.scalars(
             select(Comment)
@@ -121,10 +121,12 @@ async def _draft_alert(
                     for action, label in (("a", "Approve"), ("r", "Reject"))
                 ]
             )
-    return "\n\n".join(text), buttons
+    return "\n\n".join(text), buttons, video.id
 
 
-async def _reply_alert(db: AsyncSession, alert: TelegramAlert) -> tuple[str, CommentReply] | None:
+async def _reply_alert(
+    db: AsyncSession, alert: TelegramAlert
+) -> tuple[str, CommentReply, int] | None:
     row = (
         await db.execute(
             select(CommentReply, Video)
@@ -137,7 +139,11 @@ async def _reply_alert(db: AsyncSession, alert: TelegramAlert) -> tuple[str, Com
         return None
     reply, video = row
     title = (video.title or video.youtube_video_id)[:250]
-    return f"New reply on {title}\n\n{reply.author_display_name}: {reply.text[:1500]}", reply
+    return (
+        f"New reply on {title}\n\n{reply.author_display_name}: {reply.text[:1500]}",
+        reply,
+        video.id,
+    )
 
 
 async def _deliver_alert(key: tuple[int, str, int]) -> None:
@@ -164,15 +170,15 @@ async def _deliver_alert(key: tuple[int, str, int]) -> None:
             if draft is None:
                 await db.delete(alert)
                 return
-            text, buttons = draft
+            text, buttons, video_id = draft
         else:
             result = await _reply_alert(db, alert)
             if result is None:
                 await db.delete(alert)
                 return
-            text, reply = result
+            text, reply, video_id = result
             buttons = []
-        queue_url = get_settings().public_base_url.rstrip("/") + "/queue"
+        queue_url = f"{get_settings().public_base_url.rstrip('/')}/queue?video={video_id}"
         buttons.append([{"text": "Open review queue", "url": queue_url}])
         try:
             async with asyncio.timeout(10):
