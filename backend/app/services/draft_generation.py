@@ -24,7 +24,7 @@ from app.services.comment_checks import (
     validate_candidate,
     validate_context,
 )
-from app.services.limits import get_workspace_limits
+from app.services.limits import get_transcript_enabled, get_workspace_limits
 from app.services.nebius import (
     NebiusError,
     NebiusOutputError,
@@ -43,6 +43,7 @@ from app.services.publishing import (
 )
 from app.services.subscriptions import lock_channel
 from app.services.telegram import TelegramDraftItem, send_drafts_alert
+from app.services.transcript import fetch_video_transcript
 from app.services.workspace_telegram import enqueue_alert
 from app.services.workspace_videos import eligible_follow, lock_video_state
 from app.services.youtube import YouTubeAPIError, rate_video
@@ -325,10 +326,17 @@ async def generate_drafts_for_video(
     title = video.title or ""
     description = video.description or ""
     category = source.category or ""
+    if workspace_id is not None:
+        await session.commit()
+    transcript = ""
+    if await get_transcript_enabled(session, workspace_id):
+        transcript = await fetch_video_transcript(video.youtube_video_id)
     source_metadata_text = f"{title}\n{description}"
     app_settings = await get_or_create_app_settings(session, workspace_id)
     target_count = max(1, min(5, app_settings.suggested_comment_count))
-    if not has_sufficient_metadata(title, description):
+    if not has_sufficient_metadata(title, description) and not has_sufficient_metadata(
+        title, transcript
+    ):
         if workspace_id is not None:
             work = await _lock_workspace_claim(session, video, workspace_id, claimed_at)
             if work is None:
@@ -351,6 +359,8 @@ async def generate_drafts_for_video(
             "comment_language": app_settings.comment_language,
             "custom_prompt": app_settings.custom_generation_prompt,
         }
+        if transcript:
+            gen_kwargs["transcript"] = transcript
         if target_count < 5:
             gen_kwargs["max_suggestions"] = target_count
         raw_output = await generate_initial_drafts(
@@ -430,6 +440,7 @@ async def generate_drafts_for_video(
         await session.commit()
 
         try:
+            transcript_kwargs = {"transcript": transcript} if transcript else {}
             repl_output = await request_replacement_drafts(
                 title=title,
                 category=category,
@@ -438,6 +449,7 @@ async def generate_drafts_for_video(
                 accepted_texts=[d.text for d in accepted],
                 comment_language=app_settings.comment_language,
                 custom_prompt=app_settings.custom_generation_prompt,
+                **transcript_kwargs,
             )
             repl_comments = repl_output.get("comments")
             if isinstance(repl_comments, list):

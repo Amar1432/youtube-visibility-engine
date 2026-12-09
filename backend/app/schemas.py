@@ -336,6 +336,8 @@ class CheckRepliesResponse(BaseModel):
 class AdminPlatformLimitsResponse(BaseModel):
     """Effective global limits and live service usage counts for the superadmin."""
 
+    transcript_enabled: bool
+
     registration_enabled: bool
     max_active_accounts: int
     max_monitored_channels: int
@@ -352,6 +354,8 @@ class AdminPlatformLimitsResponse(BaseModel):
 
 class AdminPlatformLimitsUpdate(BaseModel):
     """Superadmin updates to global defaults (null clears an override back to env default)."""
+
+    transcript_enabled: bool | None = None
 
     registration_enabled: bool | None = None
     max_active_accounts: int | None = Field(default=None, ge=1, le=100000)
@@ -376,6 +380,8 @@ class AdminUserItem(BaseModel):
     created_at: datetime
     workspace_id: int | None
     active_follows_count: int
+    transcript_enabled_override: bool | None
+    effective_transcript_enabled: bool
     follow_limit_override: int | None
     effective_follow_limit: int
     generation_used_today: int
@@ -458,6 +464,8 @@ class AdminPasswordResetResponse(BaseModel):
 
 class AdminWorkspaceLimitsUpdate(BaseModel):
     """Per-workspace limit overrides (null clears an override back to global default)."""
+
+    transcript_enabled: bool | None = None
 
     follow_limit: int | None = Field(default=None, ge=1, le=10000)
     daily_generation_limit: int | None = Field(default=None, ge=1, le=100000)

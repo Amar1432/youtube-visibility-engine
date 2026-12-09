@@ -44,6 +44,7 @@ from app.services.limits import (
     get_or_create_platform_limits,
     resolve_platform_limits,
     resolve_workspace_limits,
+    transcript_enabled_for_workspace,
 )
 from app.services.publishing import (
     RESERVATION_STATES,
@@ -78,6 +79,7 @@ async def _build_platform_limits_response(db: AsyncSession) -> AdminPlatformLimi
     global_gen = await global_generation_used_today(db, now)
     global_pub = await count_daily_capacity_used(db, None, now_utc=now)
     return AdminPlatformLimitsResponse(
+        transcript_enabled=platform.transcript_enabled,
         registration_enabled=platform.registration_enabled,
         max_active_accounts=platform.max_active_accounts,
         max_monitored_channels=platform.max_monitored_channels,
@@ -190,6 +192,8 @@ async def _load_admin_users(
                 created_at=user.created_at,
                 workspace_id=ws_id,
                 active_follows_count=follow_counts.get(ws_id, 0) if ws_id is not None else 0,
+                transcript_enabled_override=ws.transcript_enabled if ws is not None else None,
+                effective_transcript_enabled=transcript_enabled_for_workspace(ws, platform),
                 follow_limit_override=ws.follow_limit if ws is not None else None,
                 effective_follow_limit=ws_limits.follow_limit,
                 generation_used_today=gen_today,

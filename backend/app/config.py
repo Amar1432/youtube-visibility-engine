@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     nebius_model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     recent_comments_comparison_limit: int = 50
 
+    transcript_fetch_enabled: bool = False
     registration_enabled: bool = False
     max_active_accounts: int = Field(default=50, ge=1)
     smtp_host: str = ""

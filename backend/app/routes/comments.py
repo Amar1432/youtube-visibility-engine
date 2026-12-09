@@ -37,7 +37,7 @@ from app.schemas import (
 )
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import check_draft_text, validate_candidate
-from app.services.limits import get_workspace_limits
+from app.services.limits import get_transcript_enabled, get_workspace_limits
 from app.services.nebius import NebiusError, request_replacement_drafts
 from app.services.oauth import OAuthError, get_valid_access_token
 from app.services.publishing import (
@@ -52,6 +52,7 @@ from app.services.publishing import (
     reset_to_approved,
 )
 from app.services.replies import sync_comment_replies
+from app.services.transcript import fetch_video_transcript
 from app.services.workspace_videos import (
     generation_resumes_at,
     global_generation_used_today,
@@ -707,6 +708,10 @@ async def regenerate_comment(
     source_meta = f"{video.title or ''}\n{video.description or ''}"
 
     app_settings = await get_or_create_app_settings(db, workspace_id)
+    transcript = ""
+    if await get_transcript_enabled(db, workspace_id):
+        transcript = await fetch_video_transcript(video.youtube_video_id)
+    transcript_kwargs = {"transcript": transcript} if transcript else {}
     try:
         raw = await request_replacement_drafts(
             title=video.title or "",
@@ -716,6 +721,7 @@ async def regenerate_comment(
             accepted_texts=comparison_texts + [comment.text],
             comment_language=app_settings.comment_language,
             custom_prompt=app_settings.custom_generation_prompt,
+            **transcript_kwargs,
         )
     except NebiusError as exc:
         raise HTTPException(

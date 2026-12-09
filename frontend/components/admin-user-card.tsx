@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { AdminPasswordResetResponse, AdminPlatformLimits, AdminUserItem, apiFetch } from "@/lib/api";
-import { Badge, Button, Input, Label } from "@/components/ui";
+import { Badge, Button, Input, Label, Select } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 interface AdminUserCardProps {
@@ -48,6 +48,9 @@ export function AdminUserCard({
   const [pubInput, setPubInput] = useState(
     item.daily_publish_limit_override !== null ? String(item.daily_publish_limit_override) : "",
   );
+  const [transcriptInput, setTranscriptInput] = useState(
+    item.transcript_enabled_override === null ? "default" : item.transcript_enabled_override ? "enabled" : "disabled",
+  );
   const [newPassword, setNewPassword] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
 
@@ -62,6 +65,7 @@ export function AdminUserCard({
       : 0;
 
   function syncDraftInputs(next: AdminUserItem) {
+    setTranscriptInput(next.transcript_enabled_override === null ? "default" : next.transcript_enabled_override ? "enabled" : "disabled");
     setEmailInput(next.email ?? "");
     setFollowInput(
       next.follow_limit_override !== null ? String(next.follow_limit_override) : "",
@@ -127,6 +131,7 @@ export function AdminUserCard({
         {
           method: "PATCH",
           body: JSON.stringify({
+            transcript_enabled: transcriptInput === "default" ? null : transcriptInput === "enabled",
             follow_limit: parseOptionalLimit(followInput, 10000),
             daily_generation_limit: parseOptionalLimit(genInput, 100000),
             daily_publish_limit: parseOptionalLimit(pubInput, 10000),
@@ -274,6 +279,15 @@ export function AdminUserCard({
                   <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
                     Workspace limit overrides (leave blank to use global defaults)
                   </p>
+                  <div>
+                    <Label htmlFor={`transcript-enabled-${item.id}`}>Transcript context</Label>
+                    <Select id={`transcript-enabled-${item.id}`} value={transcriptInput} onChange={(event) => setTranscriptInput(event.target.value)} disabled={busy} className="mt-1">
+                      <option value="default">Disabled by default</option>
+                      <option value="enabled">Enabled</option>
+                      <option value="disabled">Disabled</option>
+                    </Select>
+                    <p className="mt-1 text-xs text-muted">Currently {item.effective_transcript_enabled ? "enabled" : "disabled"}. The global switch enables transcripts for every user.</p>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div>
                       <Label htmlFor={`follow-limit-${item.id}`}>Follow limit</Label>
@@ -325,6 +339,7 @@ export function AdminUserCard({
                       size="sm"
                       disabled={busy}
                       onClick={() => {
+                        setTranscriptInput("default");
                         setFollowInput("");
                         setGenInput("");
                         setPubInput("");

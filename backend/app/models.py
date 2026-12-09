@@ -97,6 +97,7 @@ class Workspace(Base):
     generation_day: Mapped[date | None] = mapped_column(Date)
     generation_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     last_generation_claim_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transcript_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     follow_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     daily_generation_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     daily_publish_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -139,6 +140,7 @@ class PlatformLimits(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    transcript_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     registration_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     max_active_accounts: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_monitored_channels: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -12,6 +12,8 @@ Configure a transactional SMTP relay with STARTTLS using the `SMTP_*` variables 
 
 In **Settings → YouTube Publishing Account**, connect Google and choose the YouTube channel shown after consent. Credentials are encrypted and linked to that workspace. Publishing starts disabled, and optional **Auto-comment on new videos** and **Auto-like new videos** controls default to disabled (running only while Google OAuth is connected and Publishing is enabled). Enable Publishing in Settings, then open **Publish** on an approved draft to confirm the exact text, destination video and posting channel. Reconnecting replaces the local credentials and clears pending confirmations. Disconnecting removes local credentials and requests revocation from Google. Replacement leaves the previous Google grant in place because Google revocation can invalidate other tokens for that same grant. [Google token revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
+Transcript context is off by default. In the superadmin panel, enable it for individual workspaces or enable it globally for every user. When enabled, draft generation fetches a public video transcript from Heuristica when available and sends a bounded excerpt with video metadata to the configured language model. The generated topic and key points summarize the available source. Transcript fetch failures fall back to metadata; transcripts are not stored. `TRANSCRIPT_FETCH_ENABLED` sets the global default when no superadmin setting has been saved.
+
 
 ## Connect Telegram
 

@@ -75,6 +75,7 @@ export default function AdminPage() {
   const [secretBanner, setSecretBanner] = useState<GeneratedSecretBanner | null>(null);
 
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [transcriptEnabled, setTranscriptEnabled] = useState(false);
   const [maxAccounts, setMaxAccounts] = useState("50");
   const [maxChannels, setMaxChannels] = useState("200");
   const [defaultFollowLimit, setDefaultFollowLimit] = useState("20");
@@ -90,6 +91,7 @@ export default function AdminPage() {
   function syncLimitsForm(next: AdminPlatformLimits) {
     setLimits(next);
     setRegistrationEnabled(next.registration_enabled);
+    setTranscriptEnabled(next.transcript_enabled);
     setMaxAccounts(String(next.max_active_accounts));
     setMaxChannels(String(next.max_monitored_channels));
     setDefaultFollowLimit(String(next.workspace_follow_limit));
@@ -146,6 +148,7 @@ export default function AdminPage() {
         method: "PATCH",
         body: JSON.stringify({
           registration_enabled: registrationEnabled,
+          transcript_enabled: transcriptEnabled,
           max_active_accounts: Number.parseInt(maxAccounts, 10),
           max_monitored_channels: Number.parseInt(maxChannels, 10),
           workspace_follow_limit: Number.parseInt(defaultFollowLimit, 10),
@@ -377,6 +380,12 @@ export default function AdminPage() {
                     </button>
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={transcriptEnabled} onChange={(event) => setTranscriptEnabled(event.target.checked)} disabled={savingLimits} className="size-4 accent-primary" />
+                  Enable transcript context for every user
+                </label>
+                <p className="text-xs text-muted">When off, only individually enabled users use transcripts.</p>
 
                 <fieldset className="space-y-2">
                   <legend className="text-[11px] font-medium uppercase tracking-wider text-muted">

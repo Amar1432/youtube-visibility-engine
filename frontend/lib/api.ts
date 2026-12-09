@@ -16,6 +16,7 @@ export interface User {
 }
 
 export interface AdminPlatformLimits {
+  transcript_enabled: boolean;
   registration_enabled: boolean;
   max_active_accounts: number;
   max_monitored_channels: number;
@@ -41,6 +42,8 @@ export interface AdminUserItem {
   created_at: string;
   workspace_id: number | null;
   active_follows_count: number;
+  transcript_enabled_override: boolean | null;
+  effective_transcript_enabled: boolean;
   follow_limit_override: number | null;
   effective_follow_limit: number;
   generation_used_today: number;

@@ -500,3 +500,59 @@ async def test_limits_precedence_reset_counter_and_privacy_isolation(
         )
         assert reverted.status_code == 200
         assert reverted.json()["registration_enabled"] == get_settings().registration_enabled
+
+async def test_transcript_settings_are_superadmin_only_and_persist(client: AsyncClient) -> None:
+    superadmin_id, _, workspace_id = await _seed_superadmin_and_user()
+    async with async_session_factory() as session:
+        superadmin_workspace = await session.scalar(
+            select(Workspace.id).where(Workspace.owner_user_id == superadmin_id)
+        )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as reg:
+        csrf = await _login(reg, email="user1@example.com")
+        assert (
+            await reg.patch("/api/admin/limits", headers=csrf, json={"transcript_enabled": True})
+        ).status_code == 403
+        assert (
+            await reg.patch(
+                f"/api/admin/workspaces/{workspace_id}/limits",
+                headers=csrf,
+                json={"transcript_enabled": False},
+            )
+        ).status_code == 403
+    csrf = await _login(client, username="admin")
+    initial = (await client.get("/api/admin/users")).json()
+    selected = next(u for u in initial if u["workspace_id"] == workspace_id)
+    assert selected["effective_transcript_enabled"] is False
+    global_result = await client.patch(
+        "/api/admin/limits", headers=csrf, json={"transcript_enabled": True}
+    )
+    assert global_result.status_code == 200 and global_result.json()["transcript_enabled"] is True
+    result = await client.patch(
+        f"/api/admin/workspaces/{workspace_id}/limits",
+        headers=csrf,
+        json={"transcript_enabled": False},
+    )
+    assert result.status_code == 200 and result.json()["transcript_enabled_override"] is False
+    assert result.json()["effective_transcript_enabled"] is True
+    global_off = await client.patch(
+        "/api/admin/limits", headers=csrf, json={"transcript_enabled": False}
+    )
+    assert global_off.status_code == 200
+    enabled = await client.patch(
+        f"/api/admin/workspaces/{workspace_id}/limits", headers=csrf,
+        json={"transcript_enabled": True},
+    )
+    assert enabled.json()["effective_transcript_enabled"] is True
+    other_users = (await client.get("/api/admin/users")).json()
+    other = next(u for u in other_users if u["workspace_id"] == superadmin_workspace)
+    assert other["effective_transcript_enabled"] is False
+    result = await client.patch(
+        f"/api/admin/workspaces/{workspace_id}/limits", headers=csrf,
+        json={"transcript_enabled": False},
+    )
+    assert result.json()["effective_transcript_enabled"] is False
+    users = (await client.get("/api/admin/users")).json()
+    assert (
+        next(u for u in users if u["workspace_id"] == workspace_id)["transcript_enabled_override"]
+        is False
+    )

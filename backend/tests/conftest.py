@@ -20,6 +20,7 @@ os.environ.setdefault(
 os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
 os.environ.setdefault("PUBLIC_BASE_URL", "http://localhost:8000")
 os.environ.setdefault("ENABLE_SCHEDULER", "false")
+os.environ.setdefault("TRANSCRIPT_FETCH_ENABLED", "false")
 os.environ.setdefault("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("GOOGLE_CLIENT_ID", "test-google-client-id")
 os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-google-client-secret")

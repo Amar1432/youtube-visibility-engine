@@ -14,6 +14,7 @@ from app.models import PlatformLimits, User, Workspace
 class EffectivePlatformLimits:
     """Resolved global defaults combining DB overrides with env Settings fallback."""
 
+    transcript_enabled: bool
     registration_enabled: bool
     max_active_accounts: int
     max_monitored_channels: int
@@ -37,6 +38,11 @@ def resolve_platform_limits(row: PlatformLimits | None) -> EffectivePlatformLimi
     """Merge persisted platform overrides over env defaults."""
     settings = get_settings()
     return EffectivePlatformLimits(
+        transcript_enabled=(
+            row.transcript_enabled
+            if row is not None and row.transcript_enabled is not None
+            else settings.transcript_fetch_enabled
+        ),
         registration_enabled=(
             row.registration_enabled
             if row is not None and row.registration_enabled is not None
@@ -120,6 +126,21 @@ def resolve_workspace_limits(
             else platform.daily_publish_limit
         ),
     )
+
+
+def transcript_enabled_for_workspace(
+    workspace: Workspace | None, platform: EffectivePlatformLimits
+) -> bool:
+    """Global enable applies to everyone; otherwise use the workspace opt-in."""
+    return platform.transcript_enabled or (
+        workspace is not None and workspace.transcript_enabled is True
+    )
+
+
+async def get_transcript_enabled(db: AsyncSession, workspace_id: int | None) -> bool:
+    platform = await get_effective_platform_limits(db)
+    workspace = await db.get(Workspace, workspace_id) if workspace_id is not None else None
+    return transcript_enabled_for_workspace(workspace, platform)
 
 
 async def get_workspace_limits(
