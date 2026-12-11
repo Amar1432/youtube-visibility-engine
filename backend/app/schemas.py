@@ -125,6 +125,7 @@ class VideoResponse(BaseModel):
     channel_title: str | None
     published_at: datetime | None
     view_count: int | None
+    is_short: bool = False
     detected_at: datetime
     ready_at: datetime | None
     processing_state: str
@@ -191,6 +192,7 @@ class CommentGroupResponse(BaseModel):
     channel_name: str
     published_at: datetime | None
     view_count: int | None
+    is_short: bool = False
     detected_at: datetime
     ready_at: datetime | None
     processing_state: str
@@ -233,6 +235,7 @@ class SettingsResponse(BaseModel):
     publish_delay_seconds: int
     auto_reply_enabled: bool
     auto_like_enabled: bool
+    shorts_comments_enabled: bool = True
     comment_language: str
     suggested_comment_count: int
     custom_generation_prompt: str | None
@@ -248,6 +251,7 @@ class SettingsUpdateRequest(BaseModel):
     publish_delay_seconds: int | None = Field(default=None, ge=30, le=300)
     auto_reply_enabled: bool | None = None
     auto_like_enabled: bool | None = None
+    shorts_comments_enabled: bool | None = None
     comment_language: Literal["english", "hindi", "hinglish"] | None = None
     suggested_comment_count: int | None = Field(default=None, ge=1, le=5)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)

@@ -78,6 +78,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             publish_delay_seconds=app_settings.publish_delay_seconds,
             auto_reply_enabled=app_settings.auto_reply_enabled,
             auto_like_enabled=app_settings.auto_like_enabled,
+            shorts_comments_enabled=app_settings.shorts_comments_enabled,
             comment_language=app_settings.comment_language,
             suggested_comment_count=app_settings.suggested_comment_count,
             custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -101,6 +102,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         publish_delay_seconds=app_settings.publish_delay_seconds,
         auto_reply_enabled=app_settings.auto_reply_enabled,
         auto_like_enabled=app_settings.auto_like_enabled,
+        shorts_comments_enabled=app_settings.shorts_comments_enabled,
         comment_language=app_settings.comment_language,
         suggested_comment_count=app_settings.suggested_comment_count,
         custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -155,6 +157,8 @@ async def update_settings_state(
         app_settings.auto_reply_enabled = payload.auto_reply_enabled
     if payload.auto_like_enabled is not None:
         app_settings.auto_like_enabled = payload.auto_like_enabled
+    if payload.shorts_comments_enabled is not None:
+        app_settings.shorts_comments_enabled = payload.shorts_comments_enabled
     if payload.comment_language is not None:
         app_settings.comment_language = payload.comment_language
     if payload.suggested_comment_count is not None:

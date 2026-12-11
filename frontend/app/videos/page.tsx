@@ -406,6 +406,11 @@ export default function VideosPage() {
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+                        {v.is_short && (
+                          <Badge tone="neutral" className="rounded-full px-2">
+                            Short
+                          </Badge>
+                        )}
                         <Badge tone={tone} className="gap-1.5 rounded-full px-2">
                           <span
                             aria-hidden="true"

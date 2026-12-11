@@ -193,6 +193,7 @@ async def list_comment_groups(
                 channel_name=label,
                 published_at=v.published_at,
                 view_count=v.view_count,
+                is_short=v.is_short,
                 detected_at=work.detected_at,
                 ready_at=work.ready_at,
                 processing_state=work.processing_state,
@@ -679,6 +680,12 @@ async def regenerate_comment(
     if workspace_id is not None:
         await lock_global_generation_budget(db)
     comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
+    app_settings = await get_or_create_app_settings(db, workspace_id)
+    if comment.video.is_short and not app_settings.shorts_comments_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Comment generation and suggestions for short videos are disabled in Settings",
+        )
     if workspace_id is not None:
         # Commit the charge before the provider call so a failed attempt still counts.
         workspace = await lock_workspace(db, workspace_id)
@@ -700,6 +707,7 @@ async def regenerate_comment(
         record_generation_attempt(workspace, now)
         await db.commit()
         comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
+        app_settings = await get_or_create_app_settings(db, workspace_id)
 
     video = comment.video
     comparison_texts = await _get_comparison_texts(
@@ -707,7 +715,6 @@ async def regenerate_comment(
     )
     source_meta = f"{video.title or ''}\n{video.description or ''}"
 
-    app_settings = await get_or_create_app_settings(db, workspace_id)
     transcript = ""
     if await get_transcript_enabled(db, workspace_id):
         transcript = await fetch_video_transcript(video.youtube_video_id)

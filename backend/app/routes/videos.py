@@ -69,6 +69,7 @@ async def list_videos(
                 channel_title=v.channel_title,
                 published_at=v.published_at,
                 view_count=v.view_count,
+                is_short=v.is_short,
                 detected_at=work.detected_at,
                 ready_at=work.ready_at,
                 processing_state="generation_limited" if limited else work.processing_state,

@@ -45,7 +45,11 @@ from app.services.subscriptions import lock_channel
 from app.services.telegram import TelegramDraftItem, send_drafts_alert
 from app.services.transcript import fetch_video_transcript
 from app.services.workspace_telegram import enqueue_alert
-from app.services.workspace_videos import eligible_follow, lock_video_state
+from app.services.workspace_videos import (
+    SHORTS_DISABLED_REASON,
+    eligible_follow,
+    lock_video_state,
+)
 from app.services.youtube import YouTubeAPIError, rate_video
 
 logger = logging.getLogger(__name__)
@@ -312,6 +316,21 @@ async def generate_drafts_for_video(
         await session.commit()
         return
 
+    app_settings = await get_or_create_app_settings(session, workspace_id)
+    if video.is_short and not app_settings.shorts_comments_enabled:
+        if workspace_id is not None:
+            work = await _lock_workspace_claim(session, video, workspace_id, claimed_at)
+            if work is None:
+                return
+        work.processing_state = "skipped"
+        work.status_reason = SHORTS_DISABLED_REASON
+        work.last_error = None
+        work.ready_at = now
+        work.claimed_at = None
+        work.next_retry_at = None
+        await session.commit()
+        return
+
     recent_texts = list(
         (
             await session.execute(
@@ -332,7 +351,6 @@ async def generate_drafts_for_video(
     if await get_transcript_enabled(session, workspace_id):
         transcript = await fetch_video_transcript(video.youtube_video_id)
     source_metadata_text = f"{title}\n{description}"
-    app_settings = await get_or_create_app_settings(session, workspace_id)
     target_count = max(1, min(5, app_settings.suggested_comment_count))
     if not has_sufficient_metadata(title, description) and not has_sufficient_metadata(
         title, transcript

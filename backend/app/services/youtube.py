@@ -48,6 +48,8 @@ class YouTubeVideoMetadata:
     published_at: datetime
     view_count: int | None
     privacy_status: str
+    duration_seconds: int | None = None
+    is_short: bool = False
 
 
 def _parse_iso_datetime(value: str) -> datetime:
@@ -127,14 +129,62 @@ async def fetch_channel_info(
     )
 
 
+async def check_is_youtube_short(
+    youtube_video_id: str,
+    *,
+    title: str = "",
+    description: str = "",
+    duration_seconds: int | None = None,
+    live_broadcast_content: str | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Return True when the video is a YouTube Short rather than a standard upload or livestream."""
+    if (live_broadcast_content or "none") in ("live", "upcoming"):
+        return False
+    if duration_seconds is not None and (duration_seconds <= 0 or duration_seconds > 180):
+        return False
+
+    if (
+        duration_seconds is not None
+        and 0 < duration_seconds <= 180
+        and _VALID_VIDEO_ID_RE.fullmatch(youtube_video_id)
+    ):
+        settings = get_settings()
+        is_prod_api = settings.youtube_api_base_url.rstrip("/").startswith(
+            "https://www.googleapis.com"
+        )
+        if client is not None or is_prod_api:
+            url = f"https://www.youtube.com/shorts/{youtube_video_id}"
+            headers = {"User-Agent": "Mozilla/5.0"}
+            try:
+                if client is not None:
+                    resp = await client.head(
+                        url, headers=headers, follow_redirects=False, timeout=5.0
+                    )
+                else:
+                    async with httpx.AsyncClient(timeout=5.0) as owned_client:
+                        resp = await owned_client.head(
+                            url, headers=headers, follow_redirects=False
+                        )
+                if resp.status_code == 200:
+                    return True
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location", "").lower()
+                    return "/shorts/" in location
+            except httpx.HTTPError:
+                pass
+
+    return has_shorts_hashtag(title, description)
+
+
 async def fetch_video_metadata(
     youtube_video_id: str,
     client: httpx.AsyncClient | None = None,
 ) -> YouTubeVideoMetadata | None:
-    """Fetch snippet, statistics, and status for a YouTube video, or None if unavailable."""
+    """Fetch snippet, statistics, status, and contentDetails for a YouTube video."""
     data = await _get_json(
         "videos",
-        {"part": "snippet,statistics,status", "id": youtube_video_id},
+        {"part": "snippet,statistics,status,contentDetails", "id": youtube_video_id},
         client=client,
     )
     items = data.get("items") or []
@@ -145,6 +195,7 @@ async def fetch_video_metadata(
     snippet = item.get("snippet") or {}
     statistics = item.get("statistics") or {}
     status_obj = item.get("status") or {}
+    content_details = item.get("contentDetails") or {}
 
     raw_view_count = statistics.get("viewCount")
     view_count = int(raw_view_count) if raw_view_count is not None else None
@@ -153,15 +204,30 @@ async def fetch_video_metadata(
     if not published_raw:
         raise YouTubeAPIError(f"Video '{youtube_video_id}' missing publishedAt")
 
+    resolved_id = item.get("id") or youtube_video_id
+    title = snippet.get("title") or ""
+    description = snippet.get("description") or ""
+    duration_seconds = parse_iso8601_duration_seconds(content_details.get("duration"))
+    is_short = await check_is_youtube_short(
+        resolved_id,
+        title=title,
+        description=description,
+        duration_seconds=duration_seconds,
+        live_broadcast_content=snippet.get("liveBroadcastContent"),
+        client=client,
+    )
+
     return YouTubeVideoMetadata(
-        youtube_video_id=item.get("id") or youtube_video_id,
+        youtube_video_id=resolved_id,
         youtube_channel_id=snippet.get("channelId") or "",
         channel_title=snippet.get("channelTitle") or "",
-        title=snippet.get("title") or "",
-        description=snippet.get("description") or "",
+        title=title,
+        description=description,
         published_at=_parse_iso_datetime(published_raw),
         view_count=view_count,
         privacy_status=status_obj.get("privacyStatus") or "",
+        duration_seconds=duration_seconds,
+        is_short=is_short,
     )
 
 
@@ -428,10 +494,12 @@ class InboxVideoInfo:
 
 
 _ISO_DURATION_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+_VALID_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_SHORTS_TAG_RE = re.compile(r"(?i)(?:^|\s)#shorts?\b")
 
 
-def parse_iso8601_duration(value: str | None) -> str | None:
-    """Format an ISO 8601 YouTube duration (e.g. 'PT11M42S') into '11:42' or '1:02:05'."""
+def parse_iso8601_duration_seconds(value: str | None) -> int | None:
+    """Parse an ISO 8601 YouTube duration (e.g. 'PT11M42S') into total seconds."""
     if not value:
         return None
     match = _ISO_DURATION_RE.match(value.strip().upper())
@@ -440,9 +508,24 @@ def parse_iso8601_duration(value: str | None) -> str | None:
     hours = int(match.group(1) or 0)
     minutes = int(match.group(2) or 0)
     seconds = int(match.group(3) or 0)
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def parse_iso8601_duration(value: str | None) -> str | None:
+    """Format an ISO 8601 YouTube duration (e.g. 'PT11M42S') into '11:42' or '1:02:05'."""
+    total_seconds = parse_iso8601_duration_seconds(value)
+    if total_seconds is None:
+        return None
+    hours, rem = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(rem, 60)
     if hours > 0:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
     return f"{minutes}:{seconds:02d}"
+
+
+def has_shorts_hashtag(title: str, description: str) -> bool:
+    """Return True when title or description explicitly tags #short or #shorts."""
+    return bool(_SHORTS_TAG_RE.search(f"{title}\n{description}"))
 
 
 async def _youtube_authorized_get(

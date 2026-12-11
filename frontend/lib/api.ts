@@ -91,6 +91,7 @@ export interface PublishingSettings {
   publish_delay_seconds: number;
   auto_reply_enabled?: boolean;
   auto_like_enabled?: boolean;
+  shorts_comments_enabled?: boolean;
   comment_language: "english" | "hindi" | "hinglish";
   suggested_comment_count: number;
   custom_generation_prompt: string | null;
@@ -156,6 +157,7 @@ export interface VideoItem {
   channel_title: string | null;
   published_at: string | null;
   view_count: number | null;
+  is_short?: boolean;
   detected_at: string;
   ready_at: string | null;
   processing_state: string;
@@ -210,6 +212,7 @@ export interface CommentGroup {
   channel_name: string;
   published_at: string | null;
   view_count: number | null;
+  is_short?: boolean;
   detected_at: string;
   ready_at: string | null;
   processing_state: string;

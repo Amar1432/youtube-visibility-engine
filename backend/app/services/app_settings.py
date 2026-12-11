@@ -23,6 +23,7 @@ async def get_or_create_app_settings(
         "publish_delay_seconds": env_settings.publish_default_delay_seconds,
         "auto_reply_enabled": False,
         "auto_like_enabled": False,
+        "shorts_comments_enabled": True,
         "comment_language": "english",
         "suggested_comment_count": 5,
     }

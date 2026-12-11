@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import async_session_factory
 from app.models import (
     AccountLink,
+    AppSettings,
     Channel,
     Subscription,
     Video,
@@ -20,6 +21,7 @@ from app.models import (
     YouTubeOAuthAttempt,
 )
 from app.services.account_closure import purge_closed_accounts
+from app.services.app_settings import get_or_create_app_settings
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.publishing import dispatch_due_comments, recover_interrupted_in_flight
 from app.services.replies import poll_workspace_replies, sync_comment_replies
@@ -31,6 +33,7 @@ from app.services.subscriptions import (
 )
 from app.services.workspace_telegram import deliver_telegram_alerts, prune_telegram_updates
 from app.services.workspace_videos import (
+    SHORTS_DISABLED_REASON,
     claim_workspace_video,
     eligible_follow,
     enqueue_workspace_videos,
@@ -204,6 +207,8 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 video.channel_title = meta.channel_title
                 video.published_at = meta.published_at
                 video.view_count = meta.view_count
+                video.duration_seconds = meta.duration_seconds
+                video.is_short = meta.is_short
                 # Serialize fan-out with remove/re-follow after the provider returns.
                 with session.no_autoflush:
                     await lock_channel(session, channel.id)
@@ -211,8 +216,17 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 if shared or (
                     channel.is_active and meta.published_at >= channel.monitoring_started_at
                 ):
-                    state, reason = "eligible", None
-                    video.ready_at = datetime.now(UTC)
+                    if (
+                        not shared
+                        and meta.is_short
+                        and not (
+                            await get_or_create_app_settings(session, None)
+                        ).shorts_comments_enabled
+                    ):
+                        state, reason = "skipped", SHORTS_DISABLED_REASON
+                    else:
+                        state, reason = "eligible", None
+                        video.ready_at = datetime.now(UTC)
                 elif channel.is_active:
                     reason = "Published before channel monitoring started"
 
@@ -225,8 +239,28 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                     eligible_follow(video),
                 )
             )
-            owner_state = case((eligible, "eligible"), else_="skipped")
-            owner_reason = case((eligible, None), else_="Source channel removed or started later")
+            if video.is_short:
+                shorts_disabled = exists(
+                    select(AppSettings.id).where(
+                        AppSettings.workspace_id == WorkspaceVideo.workspace_id,
+                        AppSettings.shorts_comments_enabled.is_(False),
+                    )
+                )
+                owner_state = case(
+                    (~eligible, "skipped"),
+                    (shorts_disabled, "skipped"),
+                    else_="eligible",
+                )
+                owner_reason = case(
+                    (~eligible, "Source channel removed or started later"),
+                    (shorts_disabled, SHORTS_DISABLED_REASON),
+                    else_=None,
+                )
+            else:
+                owner_state = case((eligible, "eligible"), else_="skipped")
+                owner_reason = case(
+                    (eligible, None), else_="Source channel removed or started later"
+                )
         else:
             owner_state, owner_reason = state, "Video metadata unavailable"
         await session.execute(
@@ -391,6 +425,8 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
                     video.description = meta.description
                     video.channel_title = meta.channel_title
                     video.view_count = meta.view_count
+                    video.duration_seconds = meta.duration_seconds
+                    video.is_short = meta.is_short
                     refreshed += 1
                     continue
 
@@ -398,6 +434,7 @@ async def cleanup_stored_youtube_data(now_utc: datetime | None = None) -> dict[s
             video.description = None
             video.channel_title = None
             video.view_count = None
+            video.duration_seconds = None
             scrubbed += 1
 
         await session.flush()

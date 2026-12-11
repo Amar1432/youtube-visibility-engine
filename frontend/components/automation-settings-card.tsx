@@ -40,6 +40,9 @@ export function AutomationSettingsCard({
   const [autoLike, setAutoLike] = useState<boolean>(
     initialSettings?.auto_like_enabled ?? false,
   );
+  const [shortsCommentsEnabled, setShortsCommentsEnabled] = useState<boolean>(
+    initialSettings?.shorts_comments_enabled ?? true,
+  );
   const [commentLanguage, setCommentLanguage] = useState<
     "english" | "hindi" | "hinglish"
   >(initialSettings?.comment_language ?? "english");
@@ -62,6 +65,7 @@ export function AutomationSettingsCard({
     setDelaySeconds(String(res.publish_delay_seconds));
     setAutoComment(Boolean(res.auto_reply_enabled));
     setAutoLike(Boolean(res.auto_like_enabled));
+    setShortsCommentsEnabled(res.shorts_comments_enabled ?? true);
     setCommentLanguage(res.comment_language);
     setSuggestedCount(String(res.suggested_comment_count ?? 5));
     setPromptText(
@@ -111,6 +115,7 @@ export function AutomationSettingsCard({
           publish_delay_seconds: Number(delaySeconds),
           auto_reply_enabled: autoComment,
           auto_like_enabled: autoLike,
+          shorts_comments_enabled: shortsCommentsEnabled,
           comment_language: commentLanguage,
           suggested_comment_count: Number(suggestedCount),
           custom_generation_prompt: customPromptPayload,
@@ -278,7 +283,7 @@ export function AutomationSettingsCard({
         </div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
           <input
             type="checkbox"
@@ -293,6 +298,42 @@ export function AutomationSettingsCard({
             </span>
           </div>
         </label>
+
+        <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-surface-muted/30 p-3">
+          <div className="text-[13px]">
+            <label
+              htmlFor="shorts-comments-switch"
+              className="block cursor-pointer font-medium"
+            >
+              Comments &amp; alerts on Shorts
+            </label>
+            <span className="text-xs text-muted">
+              {shortsCommentsEnabled
+                ? "Enabled. Generates comment suggestions and sends alerts for short videos."
+                : "Disabled. Skips comment generation, suggestions, and alerts for short videos."}
+            </span>
+          </div>
+          <button
+            id="shorts-comments-switch"
+            type="button"
+            role="switch"
+            aria-checked={shortsCommentsEnabled}
+            aria-label="Toggle comment generation and alerts for short videos"
+            disabled={busy}
+            onClick={() => setShortsCommentsEnabled((prev) => !prev)}
+            className={cn(
+              "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+              shortsCommentsEnabled ? "bg-emerald-600" : "border-border bg-surface-muted",
+            )}
+          >
+            <span
+              className={cn(
+                "pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
+                shortsCommentsEnabled ? "translate-x-4" : "translate-x-0.5",
+              )}
+            />
+          </button>
+        </div>
 
         <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
           <input

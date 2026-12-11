@@ -1,17 +1,26 @@
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import and_, case, exists, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.models import Channel, User, Video, Workspace, WorkspaceFollow, WorkspaceVideo
+from app.models import (
+    AppSettings,
+    Channel,
+    User,
+    Video,
+    Workspace,
+    WorkspaceFollow,
+    WorkspaceVideo,
+)
 from app.services.limits import get_effective_platform_limits
 
 _KOLKATA = ZoneInfo("Asia/Kolkata")
 WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
+SHORTS_DISABLED_REASON = "Short video comments disabled in Settings"
 
 
 def next_kolkata_midnight(now: datetime) -> datetime:
@@ -83,17 +92,41 @@ def eligible_follow(video: Video):
 
 
 async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
+    shorts_allowed = func.coalesce(AppSettings.shorts_comments_enabled, True)
+    state_expr = (
+        case((shorts_allowed, "eligible"), else_="skipped")
+        if video.is_short
+        else literal("eligible")
+    )
+    reason_expr = (
+        case((shorts_allowed, None), else_=SHORTS_DISABLED_REASON)
+        if video.is_short
+        else literal(None)
+    )
+    query = select(
+        WorkspaceFollow.workspace_id,
+        literal(video.id),
+        literal(video.channel_id),
+        literal(video.detected_at),
+        state_expr,
+        reason_expr,
+    ).where(eligible_follow(video))
+    if video.is_short:
+        query = query.outerjoin(
+            AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id
+        )
     await db.execute(
         insert(WorkspaceVideo)
         .from_select(
-            ["workspace_id", "video_id", "channel_id", "detected_at", "processing_state"],
-            select(
-                WorkspaceFollow.workspace_id,
-                literal(video.id),
-                literal(video.channel_id),
-                literal(video.detected_at),
-                literal("eligible"),
-            ).where(eligible_follow(video)),
+            [
+                "workspace_id",
+                "video_id",
+                "channel_id",
+                "detected_at",
+                "processing_state",
+                "status_reason",
+            ],
+            query,
         )
         .on_conflict_do_nothing(
             index_elements=[WorkspaceVideo.workspace_id, WorkspaceVideo.video_id]
@@ -107,6 +140,42 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     await lock_global_generation_budget(db)
     if await global_generation_used_today(db, now) >= platform.global_daily_generation_limit:
         return None
+
+    shorts_disabled_work = exists(
+        select(literal(1))
+        .select_from(Video)
+        .join(AppSettings, AppSettings.workspace_id == WorkspaceVideo.workspace_id)
+        .where(
+            Video.id == WorkspaceVideo.video_id,
+            Video.is_short.is_(True),
+            AppSettings.shorts_comments_enabled.is_(False),
+        )
+    )
+    await db.execute(
+        update(WorkspaceVideo)
+        .where(
+            (
+                (WorkspaceVideo.processing_state == "eligible")
+                & (
+                    WorkspaceVideo.next_retry_at.is_(None)
+                    | (WorkspaceVideo.next_retry_at <= now)
+                )
+            )
+            | (
+                (WorkspaceVideo.processing_state == "generating")
+                & (WorkspaceVideo.claimed_at <= now - WORKSPACE_CLAIM_TIMEOUT)
+            ),
+            shorts_disabled_work,
+        )
+        .values(
+            processing_state="skipped",
+            status_reason=SHORTS_DISABLED_REASON,
+            ready_at=now,
+            claimed_at=None,
+            next_retry_at=None,
+        )
+    )
+
     local_day = now.astimezone(_KOLKATA).date()
     default_limit = platform.workspace_daily_generation_limit
     row = (
