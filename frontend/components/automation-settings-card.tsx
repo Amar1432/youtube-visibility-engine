@@ -151,32 +151,33 @@ export function AutomationSettingsCard({
     promptText.trim() !== (settings?.default_generation_prompt ?? "").trim();
 
   return (
-    <Card className="p-4 space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
-            <SlidersHorizontal className="h-4 w-4" />
-          </span>
-          <div>
-            <h2 className="text-sm font-semibold">
+    <Card className="space-y-4 p-4">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+            <h2 className="text-[15px] font-semibold">
               Drafts, Publishing &amp; Reply Polling
             </h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Set draft language, prompt rules, publish delays, and reply polling intervals.
-            </p>
           </div>
+          {settings && (
+            <Badge
+              tone={settings.publishing_enabled ? "success" : "neutral"}
+              className="rounded-full px-2.5 py-0.5 text-xs"
+            >
+              <span
+                className={cn(
+                  "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                  settings.publishing_enabled ? "bg-emerald-500" : "bg-zinc-400",
+                )}
+              />
+              {settings.publishing_enabled ? "Publishing ON" : "Publishing OFF"}
+            </Badge>
+          )}
         </div>
-        {settings && (
-          <Badge tone={settings.publishing_enabled ? "success" : "neutral"}>
-            <span
-              className={cn(
-                "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
-                settings.publishing_enabled ? "bg-emerald-500" : "bg-zinc-400",
-              )}
-            />
-            {settings.publishing_enabled ? "Publishing ON" : "Publishing OFF"}
-          </Badge>
-        )}
+        <p className="text-xs text-muted">
+          Set draft language, prompt rules, publish delays, and reply polling intervals.
+        </p>
       </div>
 
       {error && (
@@ -190,7 +191,7 @@ export function AutomationSettingsCard({
       {settings?.automation_enabled === false && (
         <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
           Alerts, notifications, polling, and draft generation are currently stopped by your master
-          switch at the top of Settings. Re-enable it to resume automated runs.
+          switch in Connections &amp; Alerts. Re-enable it to resume automated runs.
         </p>
       )}
       {!settings?.publishing_enabled && (autoComment || autoLike) && (
@@ -200,11 +201,9 @@ export function AutomationSettingsCard({
         </p>
       )}
 
-      <div className="grid gap-3.5 border-t border-border pt-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <Label htmlFor="comment-language" className="mb-1 text-muted">
-            Comment language
-          </Label>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="comment-language">Comment language</Label>
           <Select
             id="comment-language"
             value={commentLanguage}
@@ -220,77 +219,72 @@ export function AutomationSettingsCard({
               </option>
             ))}
           </Select>
-          <p className="mt-1 text-xs text-muted">
+          <p className="text-xs text-muted">
             Applies to new drafts &amp; regenerated comments.
           </p>
         </div>
 
-        <div>
-          <Label htmlFor="suggested-comment-count" className="mb-1 text-muted">
-            Suggested comments (1–5)
-          </Label>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="suggested-comment-count">Suggested comments (1–5)</Label>
           <Input
             id="suggested-comment-count"
             type="text"
             inputMode="numeric"
             value={suggestedCount}
             onChange={(e) => setSuggestedCount(e.target.value)}
+            className="font-mono text-xs"
           />
-          <p className="mt-1 text-xs text-muted">
+          <p className="text-xs text-muted">
             Max suggestions generated per video (max 5).
           </p>
         </div>
 
-        <div>
-          <Label htmlFor="reply-poll-interval" className="mb-1 text-muted">
-            Reply polling interval (60–86,400s)
-          </Label>
-          <div className="relative">
-            <Input
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="reply-poll-interval">Reply polling interval (60–86,400s)</Label>
+          <div className="flex h-8 w-full min-w-0 items-center overflow-hidden rounded-md border border-input bg-surface shadow-xs focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring">
+            <input
               id="reply-poll-interval"
               type="text"
               inputMode="numeric"
               disabled={!pollingEnabled}
               value={pollSeconds}
               onChange={(e) => setPollSeconds(e.target.value)}
-              className="pr-7"
+              className="h-full min-w-0 flex-1 border-0 bg-transparent px-2.5 font-mono text-xs text-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             />
-            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
+            <span className="inline-flex h-full shrink-0 items-center border-l border-border bg-surface-muted px-2.5 font-mono text-xs text-muted">
               s
             </span>
           </div>
-          <p className="mt-1 text-xs text-muted">
+          <p className="text-xs text-muted">
             {pollingEnabled
-              ? "Default 300s (5 min). 1 batched API call per 50 comments."
+              ? "Default 300s (5 min). Manual Check Replies always works."
               : "Background polling disabled; manual Check Replies still works."}
           </p>
         </div>
 
-        <div>
-          <Label htmlFor="publish-delay" className="mb-1 text-muted">
-            Publish delay (30–300s)
-          </Label>
-          <div className="relative">
-            <Input
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="publish-delay">Publish delay (30–300s)</Label>
+          <div className="flex h-8 w-full min-w-0 items-center overflow-hidden rounded-md border border-input bg-surface shadow-xs focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring">
+            <input
               id="publish-delay"
               type="text"
               inputMode="numeric"
               value={delaySeconds}
               onChange={(e) => setDelaySeconds(e.target.value)}
-              className="pr-7"
+              className="h-full min-w-0 flex-1 border-0 bg-transparent px-2.5 font-mono text-xs text-foreground focus:outline-none"
             />
-            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
+            <span className="inline-flex h-full shrink-0 items-center border-l border-border bg-surface-muted px-2.5 font-mono text-xs text-muted">
               s
             </span>
           </div>
-          <p className="mt-1 text-xs text-muted">
-            Delay between confirming Publish and YouTube post.
+          <p className="text-xs text-muted">
+            Delay between Publish and YouTube post.
           </p>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/40 p-3 transition-colors hover:bg-surface-muted/70">
           <input
             type="checkbox"
             checked={pollingEnabled}
@@ -305,7 +299,7 @@ export function AutomationSettingsCard({
           </div>
         </label>
 
-        <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-surface-muted/30 p-3">
+        <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-surface-muted/40 p-3">
           <div className="text-[13px]">
             <label
               htmlFor="shorts-comments-switch"
@@ -341,7 +335,7 @@ export function AutomationSettingsCard({
           </button>
         </div>
 
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/40 p-3 transition-colors hover:bg-surface-muted/70">
           <input
             type="checkbox"
             checked={autoComment}
@@ -356,7 +350,7 @@ export function AutomationSettingsCard({
           </div>
         </label>
 
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/30 p-3">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-surface-muted/40 p-3 transition-colors hover:bg-surface-muted/70">
           <input
             type="checkbox"
             checked={autoLike}
@@ -374,7 +368,7 @@ export function AutomationSettingsCard({
 
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label htmlFor="comment-generation-prompt" className="text-muted">
+          <Label htmlFor="comment-generation-prompt">
             Comment generation prompt{" "}
             {isCustomPromptActive ? "(custom)" : "(default)"}
           </Label>
@@ -402,11 +396,7 @@ export function AutomationSettingsCard({
         </p>
       </div>
 
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button disabled={busy} onClick={handleSave}>
-          <Check className="h-3.5 w-3.5" />
-          {busy ? "Saving..." : "Save Control Panel Settings"}
-        </Button>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
         <Button
           type="button"
           variant="outline"
@@ -414,6 +404,10 @@ export function AutomationSettingsCard({
           onClick={handleDiscard}
         >
           Discard
+        </Button>
+        <Button disabled={busy} onClick={handleSave}>
+          <Check className="h-3.5 w-3.5" />
+          {busy ? "Saving..." : "Save Control Panel Settings"}
         </Button>
       </div>
     </Card>

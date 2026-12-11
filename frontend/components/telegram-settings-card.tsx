@@ -136,30 +136,33 @@ export function TelegramSettingsCard({
   }
 
   return (
-    <Card id="telegram-alerts" className="space-y-3.5 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-start gap-3">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
-            <Send className="h-3.5 w-3.5" />
-          </span>
-          <div>
-            <h2 className="text-sm font-semibold">Telegram Alerts</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Connect a dedicated bot through BotFather to receive review notifications and draft alerts.
-            </p>
+    <Card id="telegram-alerts" className="space-y-4 p-4">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center justify-center text-muted" aria-hidden="true">
+              <Send className="h-4 w-4" />
+            </span>
+            <h2 className="text-[15px] font-semibold">Telegram Alerts</h2>
           </div>
+          {settings && (
+            <Badge
+              tone={settings.status === "connected" ? "success" : "neutral"}
+              className="rounded-full px-2.5 py-0.5"
+            >
+              <span
+                className={cn(
+                  "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                  settings.status === "connected" ? "bg-emerald-500" : "bg-zinc-400",
+                )}
+              />
+              {labels[settings.status]}
+            </Badge>
+          )}
         </div>
-        {settings && (
-          <Badge tone={settings.status === "connected" ? "success" : "neutral"}>
-            <span
-              className={cn(
-                "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
-                settings.status === "connected" ? "bg-emerald-500" : "bg-zinc-400",
-              )}
-            />
-            {labels[settings.status]}
-          </Badge>
-        )}
+        <p className="text-xs text-muted">
+          Connect a dedicated bot through BotFather to receive review notifications and draft alerts.
+        </p>
       </div>
 
       {(error || settings?.last_error) && (
@@ -167,20 +170,104 @@ export function TelegramSettingsCard({
           {error || settings?.last_error}
         </p>
       )}
-      {feedback && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{feedback}</p>}
-      {!settings && !error && <p role="status" className="text-[13px] text-muted">Loading Telegram settings…</p>}
+      {feedback && (
+        <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">
+          {feedback}
+        </p>
+      )}
+      {!settings && !error && (
+        <p role="status" className="text-[13px] text-muted">
+          Loading Telegram settings…
+        </p>
+      )}
       {!settings && error && (
         <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>
           Try again
         </Button>
       )}
 
+      {settings?.bot_username && (
+        <div className="space-y-2.5 rounded-md border border-border bg-surface-muted/40 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <a
+                className="text-xs font-medium text-foreground underline underline-offset-4 hover:text-muted"
+                href={`https://t.me/${settings.bot_username}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open @{settings.bot_username} in Telegram
+              </a>
+              {settings.status === "connected" && (
+                <p className="text-xs text-muted">
+                  Alerts go to{" "}
+                  <span className="font-mono text-foreground">{settings.chat_label}</span>{" "}
+                  <span className="font-mono text-muted">(chat {settings.chat_id})</span>
+                </p>
+              )}
+            </div>
+            {settings.status === "connected" && (
+              <Button variant="outline" size="sm" onClick={testAlert} disabled={busy}>
+                Send test alert
+              </Button>
+            )}
+          </div>
+
+          {pairing && settings.status === "pairing" && (
+            <div className="space-y-2 border-t border-border pt-2.5">
+              <p className="text-xs text-muted">Send this command in a private chat with the bot.</p>
+              <code className="block select-all break-all rounded-md border border-border bg-surface p-2 font-mono text-xs">
+                {pairing.command}
+              </code>
+              <p className="text-xs text-muted">
+                Expires {formatKolkataDateTime(pairing.expires_at)}
+              </p>
+            </div>
+          )}
+
+          {settings.status === "verify_chat" && (
+            <div className="space-y-2 border-t border-border pt-2.5">
+              <p className="text-xs text-foreground">
+                Confirm {settings.chat_label} (chat {settings.chat_id}) to allow alerts.
+              </p>
+              <Button size="sm" onClick={confirmChat} disabled={busy}>
+                Confirm private chat
+              </Button>
+            </div>
+          )}
+
+          {settings.status === "connected" && (
+            <fieldset className="flex flex-wrap items-center gap-4 border-t border-border pt-2.5" disabled={busy}>
+              <legend className="sr-only">Notifications</legend>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="size-4 rounded-sm accent-primary"
+                  checked={settings.draft_alerts}
+                  onChange={(event) => savePreferences("draft_alerts", event.target.checked)}
+                />
+                <span>Draft-ready alerts</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="size-4 rounded-sm accent-primary"
+                  checked={settings.reply_alerts}
+                  onChange={(event) => savePreferences("reply_alerts", event.target.checked)}
+                />
+                <span>Reply alerts</span>
+              </label>
+            </fieldset>
+          )}
+        </div>
+      )}
+
       {settings && (
-        <form onSubmit={connect} className="space-y-2 border-t border-border pt-3.5">
+        <form onSubmit={connect} className="space-y-1.5">
           <Label htmlFor="telegram-bot-token">
             {settings.bot_username ? "Replace or rotate bot token" : "BotFather token"}
           </Label>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               id="telegram-bot-token"
               aria-describedby="telegram-token-help"
@@ -189,10 +276,11 @@ export function TelegramSettingsCard({
               autoComplete="off"
               placeholder="Enter BotFather API token (e.g., 123456:ABC-DEF...)"
               maxLength={128}
+              className="flex-1 font-mono text-xs"
               required
               disabled={busy}
             />
-            <Button type="submit" variant="secondary" className="shrink-0" disabled={busy}>
+            <Button type="submit" variant="outline" className="shrink-0" disabled={busy}>
               <Send className="h-3.5 w-3.5" />
               {settings.bot_username ? "Replace token" : "Connect bot"}
             </Button>
@@ -219,88 +307,22 @@ export function TelegramSettingsCard({
       )}
 
       {settings?.bot_username && (
-        <div className="space-y-3 border-t border-border pt-3.5">
-          <a
-            className="text-[13px] font-medium underline underline-offset-4"
-            href={`https://t.me/${settings.bot_username}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open @{settings.bot_username} in Telegram
-          </a>
-
-          {pairing && settings.status === "pairing" && (
-            <div className="space-y-2">
-              <p className="text-[13px] text-muted">Send this command in a private chat with the bot.</p>
-              <code className="block select-all break-all rounded-md bg-surface-muted p-2 text-xs">
-                {pairing.command}
-              </code>
-              <p className="text-xs text-muted">
-                Expires {formatKolkataDateTime(pairing.expires_at)}
-              </p>
-            </div>
-          )}
-
-          {settings.status === "verify_chat" && (
-            <div className="space-y-2">
-              <p className="text-[13px]">
-                Confirm {settings.chat_label} (chat {settings.chat_id}) to allow alerts.
-              </p>
-              <Button size="sm" onClick={confirmChat} disabled={busy}>
-                Confirm private chat
-              </Button>
-            </div>
-          )}
-
-          {settings.status === "connected" && (
-            <div className="space-y-2.5">
-              <p className="text-[13px] text-muted">
-                Alerts go to {settings.chat_label} (chat {settings.chat_id}).
-              </p>
-              <fieldset className="flex flex-wrap gap-4" disabled={busy}>
-                <legend className="mb-1.5 text-xs font-medium">Notifications</legend>
-                <label className="flex items-center gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-primary"
-                    checked={settings.draft_alerts}
-                    onChange={(event) => savePreferences("draft_alerts", event.target.checked)}
-                  />
-                  Draft-ready alerts
-                </label>
-                <label className="flex items-center gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-primary"
-                    checked={settings.reply_alerts}
-                    onChange={(event) => savePreferences("reply_alerts", event.target.checked)}
-                  />
-                  Reply alerts
-                </label>
-              </fieldset>
-              <Button variant="outline" size="sm" onClick={testAlert} disabled={busy}>
-                Send test alert
-              </Button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-1.5">
-            {settings.status === "pairing" && (
-              <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>
-                Check for chat
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={startPairing} disabled={busy}>
-              {settings.status === "connected"
-                ? "Change private chat"
-                : settings.status === "unpaired"
-                  ? "Generate pairing code"
-                  : "Generate new code"}
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          {settings.status === "pairing" && (
+            <Button variant="outline" size="sm" onClick={() => run(refresh)} disabled={busy}>
+              Check for chat
             </Button>
-            <Button variant="danger" size="sm" onClick={disconnect} disabled={busy}>
-              Disconnect bot
-            </Button>
-          </div>
+          )}
+          <Button variant="outline" size="sm" onClick={startPairing} disabled={busy}>
+            {settings.status === "connected"
+              ? "Change private chat"
+              : settings.status === "unpaired"
+                ? "Generate pairing code"
+                : "Generate new code"}
+          </Button>
+          <Button variant="danger" size="sm" onClick={disconnect} disabled={busy}>
+            Disconnect bot
+          </Button>
         </div>
       )}
     </Card>

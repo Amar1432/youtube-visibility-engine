@@ -33,27 +33,28 @@ export function CloseAccountCard() {
   return (
     <Card
       id="close-account"
-      className="space-y-3.5 border-red-500/35 bg-red-500/[0.04] p-4"
+      className="space-y-4 border-red-500/35 bg-red-500/[0.04] p-4"
     >
-      <div className="flex items-start gap-3">
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-red-500/35 bg-red-500/10 text-red-600 dark:text-red-400">
-          <AlertTriangle className="h-4 w-4" />
-        </span>
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold">Close Account</h2>
-            <Badge tone="danger">Irreversible</Badge>
-          </div>
-          <p className="mt-0.5 text-xs text-muted">
-            Closing your account immediately signs you out, revokes connected Google and Telegram
-            credentials, stops channel monitoring, and deletes drafts. Minimum records for uncertain
-            sends or daily posting limits are kept under the{" "}
-            <Link href="/privacy" className="underline underline-offset-4">
-              retention schedule
-            </Link>
-            .
-          </p>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <AlertTriangle
+            className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400"
+            aria-hidden="true"
+          />
+          <h2 className="text-[15px] font-semibold">Close Account</h2>
+          <Badge tone="danger" className="rounded-full px-2.5 py-0.5 text-xs">
+            Irreversible
+          </Badge>
         </div>
+        <p className="text-xs text-red-900/85 dark:text-red-200/90">
+          Closing your account immediately signs you out, revokes connected Google and Telegram
+          credentials, stops channel monitoring, and deletes drafts. Minimum records for uncertain
+          sends or daily posting limits are kept under the{" "}
+          <Link href="/privacy" className="underline underline-offset-4">
+            retention schedule
+          </Link>
+          .
+        </p>
       </div>
 
       {error && (
@@ -65,14 +66,15 @@ export function CloseAccountCard() {
         </div>
       )}
 
-      <form onSubmit={handleClose} className="space-y-3 border-t border-red-500/20 pt-3.5">
-        <div className="max-w-sm space-y-1">
+      <form onSubmit={handleClose} className="space-y-4">
+        <div className="max-w-md space-y-1.5">
           <Label htmlFor="close-account-password">Current password</Label>
           <div className="relative">
             <Input
               id="close-account-password"
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
+              placeholder="Enter your current password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -81,19 +83,20 @@ export function CloseAccountCard() {
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
               aria-label={showPassword ? "Hide password" : "Show password"}
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted hover:text-foreground"
+              className="absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
             >
               {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <label className="flex items-center gap-2 text-[13px]">
+        <div className="flex flex-col gap-3 border-t border-red-500/20 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex cursor-pointer items-center gap-2 text-xs select-none">
             <input
               type="checkbox"
-              className="size-4 accent-primary"
+              className="size-4 rounded-sm accent-red-600"
               checked={confirm}
               onChange={(e) => setConfirm(e.target.checked)}
             />
@@ -102,8 +105,8 @@ export function CloseAccountCard() {
           <Button
             type="submit"
             variant="danger"
-            size="sm"
             disabled={busy || !confirm || !password}
+            className="shrink-0"
           >
             <Lock className="h-3.5 w-3.5" />
             {busy ? "Closing..." : "Permanently Close Account"}

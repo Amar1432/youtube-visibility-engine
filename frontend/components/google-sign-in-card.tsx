@@ -24,12 +24,30 @@ export function GoogleSignInCard() {
 
   return (
     <Card className="space-y-3 p-4">
-      <h2 className="text-sm font-semibold">Google sign-in</h2>
-      <p className="text-sm text-muted">Link a Google account to sign in. This does not connect YouTube publishing.</p>
-      {result === "linked" && <p className="text-sm text-emerald-700">Google sign-in linked.</p>}
-      {result && result !== "linked" && <p role="alert" className="text-sm text-red-700">Could not link Google sign-in. The account may already be linked or your session may have expired.</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <Button type="button" disabled={busy} onClick={link}>{busy ? "Connecting…" : "Link Google sign-in"}</Button>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-0.5">
+          <h2 className="text-[13px] font-semibold">Google sign-in</h2>
+          <p className="text-xs text-muted">
+            Link a Google account to sign in. Does not connect YouTube publishing.
+          </p>
+        </div>
+        <Button type="button" className="shrink-0" disabled={busy} onClick={link}>
+          {busy ? "Connecting…" : "Link Google sign-in"}
+        </Button>
+      </div>
+      {result === "linked" && (
+        <p className="text-xs text-emerald-700 dark:text-emerald-300">Google sign-in linked.</p>
+      )}
+      {result && result !== "linked" && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          Could not link Google sign-in. The account may already be linked or your session may have expired.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
     </Card>
   );
 }

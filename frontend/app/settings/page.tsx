@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BellOff, BellRing, Monitor, Moon, Palette, Play, RefreshCw, Sun, Trash2 } from "lucide-react";
+import {
+  BellOff,
+  BellRing,
+  Network,
+  Palette,
+  Play,
+  RefreshCw,
+  SlidersHorizontal,
+  Unlink,
+  UserCog,
+} from "lucide-react";
 import { applyColorScheme } from "@/components/app-shell";
 import { GoogleSignInCard } from "@/components/google-sign-in-card";
 import { AccountEmailForm } from "@/components/account-email-form";
@@ -11,6 +21,17 @@ import { TelegramSettingsCard } from "@/components/telegram-settings-card";
 import { apiFetch, PublishingSettings, TelegramSettings, User } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
+
+type SettingsTab = "connections" | "automation" | "account";
+
+const HASH_TAB_MAP: Record<string, SettingsTab> = {
+  "#automation-master-switch": "connections",
+  "#youtube-publishing": "connections",
+  "#telegram-alerts": "connections",
+  "#automation": "automation",
+  "#account-email": "account",
+  "#close-account": "account",
+};
 
 const oauthMessages = new Map([
   ["connected", "YouTube account connected."],
@@ -37,6 +58,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [oauthResult, setOAuthResult] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("connections");
 
   const [scheme, setScheme] = useState<"system" | "light" | "dark">(() => {
     if (typeof window === "undefined") return "system";
@@ -73,6 +95,10 @@ export default function SettingsPage() {
       setOAuthResult(result);
       location.searchParams.delete("oauth");
       window.history.replaceState(window.history.state, "", location);
+    }
+    const hashTab = HASH_TAB_MAP[window.location.hash];
+    if (hashTab) {
+      setActiveTab(hashTab);
     }
     loadSettings();
   }, []);
@@ -158,26 +184,47 @@ export default function SettingsPage() {
   const dailyLimit = settings?.daily_publish_limit ?? 20;
   const usagePct = dailyLimit > 0 ? Math.min(100, Math.round((usedCount / dailyLimit) * 100)) : 0;
   const tgPill = telegramBadgeLabel(telegramStatus);
+  const automationEnabled = settings?.automation_enabled ?? true;
+
+  const tabs: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: typeof Network;
+  }> = [
+    { id: "connections", label: "Connections & Alerts", icon: Network },
+    { id: "automation", label: "Automation & Prompts", icon: SlidersHorizontal },
+    { id: "account", label: "Account & Appearance", icon: UserCog },
+  ];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div>
+    <div className="mx-auto max-w-6xl space-y-4">
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Settings</h1>
-          <p className="text-[13px] text-muted">
+          <p className="mt-0.5 text-[13px] text-muted">
             Configure YouTube publishing, notification alerts, automation rules, and account preferences.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {settings && (
-            <Badge tone={(settings.automation_enabled ?? true) ? "success" : "warning"}>
-              {(settings.automation_enabled ?? true)
-                ? "Alerts & Drafts: Active"
-                : "Alerts & Drafts: Paused"}
+            <Badge
+              tone={automationEnabled ? "success" : "warning"}
+              className="rounded-full px-2.5 py-0.5 text-xs"
+            >
+              <span
+                className={cn(
+                  "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                  automationEnabled ? "bg-emerald-500" : "bg-amber-500",
+                )}
+              />
+              {automationEnabled ? "Alerts & Drafts: Active" : "Alerts & Drafts: Paused"}
             </Badge>
           )}
-          <Badge tone={settings?.connected ? "success" : "neutral"}>
+          <Badge
+            tone={settings?.connected ? "success" : "neutral"}
+            className="rounded-full px-2.5 py-0.5 text-xs"
+          >
             {loading
               ? "YouTube: Loading..."
               : settings?.connected
@@ -185,14 +232,48 @@ export default function SettingsPage() {
                 : "YouTube: Disconnected"}
           </Badge>
           {profile?.workspace_id != null && (
-            <Badge tone={tgPill.tone}>{tgPill.label}</Badge>
+            <Badge tone={tgPill.tone} className="rounded-full px-2.5 py-0.5 text-xs">
+              {tgPill.label}
+            </Badge>
           )}
           {settings && (
-            <Badge tone="neutral">
+            <Badge tone="neutral" className="rounded-full px-2.5 py-0.5 font-mono text-xs tabular-nums">
               Daily Limit: {usedCount}/{dailyLimit} posts used
             </Badge>
           )}
         </div>
+      </header>
+
+      <div className="border-b border-border">
+        <nav
+          role="tablist"
+          aria-label="Settings categories"
+          className="flex flex-wrap items-center gap-1.5 pb-2.5"
+        >
+          {tabs.map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`tab-${id}`}
+                aria-selected={active}
+                aria-controls={`panel-${id}`}
+                onClick={() => setActiveTab(id)}
+                className={cn(
+                  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                  active
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "text-muted hover:bg-surface-muted hover:text-foreground",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {error && (
@@ -201,255 +282,327 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {settings && (
-        <Card id="automation-master-switch" className="p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
-                {(settings.automation_enabled ?? true) ? (
-                  <BellRing className="h-3.5 w-3.5" />
-                ) : (
-                  <BellOff className="h-3.5 w-3.5" />
-                )}
-              </span>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-semibold">
-                    Alerts, Notifications &amp; Draft Generation
-                  </h2>
-                  <Badge tone={(settings.automation_enabled ?? true) ? "success" : "warning"}>
-                    <span
-                      className={cn(
-                        "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
-                        (settings.automation_enabled ?? true) ? "bg-emerald-500" : "bg-amber-500",
-                      )}
-                    />
-                    {(settings.automation_enabled ?? true) ? "Active" : "Paused"}
-                  </Badge>
+      {/* TAB PANEL 1: Connections & Alerts */}
+      <div
+        id="panel-connections"
+        role="tabpanel"
+        aria-labelledby="tab-connections"
+        className={activeTab === "connections" ? "flex flex-col gap-4" : "hidden"}
+      >
+        {settings && (
+          <Card id="automation-master-switch" className="px-4 py-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="mt-0.5 inline-flex shrink-0 items-center justify-center text-muted" aria-hidden="true">
+                  {automationEnabled ? (
+                    <BellRing className="h-4 w-4" />
+                  ) : (
+                    <BellOff className="h-4 w-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold">
+                      Alerts, Notifications &amp; Draft Generation
+                    </h2>
+                    <Badge
+                      tone={automationEnabled ? "success" : "warning"}
+                      className="rounded-full px-2 py-0.5"
+                    >
+                      <span
+                        className={cn(
+                          "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                          automationEnabled ? "bg-emerald-500" : "bg-amber-500",
+                        )}
+                      />
+                      {automationEnabled ? "Active" : "Paused"}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {automationEnabled
+                      ? "Running normally. Turn off to stop all Telegram alerts, reply notifications, polling, auto-actions, and draft generation."
+                      : "All alerts, Telegram notifications, background reply polling, auto-actions, and draft generation are paused for your account."}
+                  </p>
                 </div>
-                <p className="mt-0.5 text-xs text-muted">
-                  {(settings.automation_enabled ?? true)
-                    ? "Running normally. Turn off to stop all Telegram alerts, reply notifications, polling, auto-actions, and draft generation for your account."
-                    : "All alerts, Telegram notifications, background reply polling, auto-actions, and draft generation are paused for your account."}
-                </p>
               </div>
-            </div>
 
-            <div className="flex shrink-0 items-center gap-2.5">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.automation_enabled ?? true}
-                aria-label="Toggle all alerts, notifications, and draft generation"
-                disabled={busy}
-                onClick={toggleAutomation}
-                className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-                  (settings.automation_enabled ?? true)
-                    ? "bg-emerald-600"
-                    : "border-border bg-surface-muted",
-                )}
-              >
-                <span
-                  className={cn(
-                    "pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
-                    (settings.automation_enabled ?? true) ? "translate-x-4" : "translate-x-0.5",
-                  )}
-                />
-              </button>
-              <span className="text-xs font-medium">
-                {(settings.automation_enabled ?? true) ? "Enabled" : "Stopped"}
-              </span>
-            </div>
-          </div>
-        </Card>
-      )}
-
-      <Card id="youtube-publishing" className="p-4 space-y-4">
-        {oauthResult && oauthMessages.has(oauthResult) && (
-          <p
-            role="status"
-            className={
-              oauthResult === "connected"
-                ? "text-[13px] text-emerald-700 dark:text-emerald-300"
-                : "text-[13px] text-red-600 dark:text-red-400"
-            }
-          >
-            {oauthMessages.get(oauthResult)}
-          </p>
-        )}
-
-        <div className="flex items-start gap-3">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
-            <Play className="h-3.5 w-3.5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold">YouTube Publishing Account</h2>
-              <Badge tone={settings?.connected ? "success" : "neutral"}>
-                <span
-                  className={cn(
-                    "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
-                    settings?.connected ? "bg-emerald-500" : "bg-zinc-400",
-                  )}
-                />
-                {loading ? "Loading..." : settings?.connected ? "Connected" : "Disconnected"}
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-xs text-muted">
-              {settings?.connected
-                ? `Connected as ${settings.posting_channel_name} (${settings.posting_channel_id})`
-                : "Monitoring and draft review work without OAuth. Publishing starts disabled."}
-            </p>
-          </div>
-        </div>
-
-        {settings?.connected ? (
-          <div className="space-y-3 border-t border-border pt-3.5">
-            <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-muted/40 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-4">
-              <p className="shrink-0 text-xs font-medium text-muted">
-                Daily capacity used today (Asia/Kolkata)
-              </p>
-              <div
-                className="h-2 min-w-[120px] flex-1 overflow-hidden rounded-full bg-surface-muted"
-                aria-hidden="true"
-              >
-                <div
-                  className="h-full rounded-full bg-emerald-500 transition-all"
-                  style={{ width: `${usagePct}%` }}
-                />
-              </div>
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted">
-                {usedCount} of {dailyLimit} published ({usagePct}%)
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs text-muted">
-                <span className="font-medium text-foreground">Publishing switch</span>
-                {" — Only approved comments are published when enabled"}
-              </p>
-              <div className="flex items-center gap-2.5">
+              <div className="flex shrink-0 items-center gap-2.5">
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={settings.publishing_enabled}
-                  aria-label="Toggle YouTube publishing"
+                  aria-checked={automationEnabled}
+                  aria-label="Toggle all alerts, notifications, and draft generation"
                   disabled={busy}
-                  onClick={togglePublishing}
+                  onClick={toggleAutomation}
                   className={cn(
                     "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-                    settings.publishing_enabled ? "bg-emerald-600" : "bg-surface-muted border-border",
+                    automationEnabled ? "bg-emerald-600" : "border-border bg-surface-muted",
                   )}
                 >
                   <span
                     className={cn(
                       "pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
-                      settings.publishing_enabled ? "translate-x-4" : "translate-x-0.5",
+                      automationEnabled ? "translate-x-4" : "translate-x-0.5",
                     )}
                   />
                 </button>
-                <span className="text-xs font-medium">
-                  {settings.publishing_enabled ? "Publishing Enabled" : "Publishing Disabled"}
+                <span className="text-xs font-medium whitespace-nowrap">
+                  {automationEnabled ? "Enabled" : "Paused"}
                 </span>
               </div>
             </div>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={handleConnect}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Reconnect YouTube
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                className="border-red-500/35 text-red-600 hover:bg-red-500/10 dark:text-red-400"
-                onClick={handleDisconnect}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Disconnect &amp; Cancel Pending
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="border-t border-border pt-3.5">
-            <Button
-              disabled={busy || loading || !profile}
-              onClick={handleConnect}
-            >
-              Connect YouTube Account
-            </Button>
-          </div>
+          </Card>
         )}
-      </Card>
 
-      {profile?.workspace_id != null && (
-        <TelegramSettingsCard onStatusChange={setTelegramStatus} />
-      )}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          {/* Left Column: YouTube Publishing (+ Google Sign-In when Telegram Alerts fills Right Column) */}
+          <div className="flex min-w-0 flex-col gap-4">
+            <Card id="youtube-publishing" className="space-y-4 p-4">
+              {oauthResult && oauthMessages.has(oauthResult) && (
+                <p
+                  role="status"
+                  className={
+                    oauthResult === "connected"
+                      ? "text-[13px] text-emerald-700 dark:text-emerald-300"
+                      : "text-[13px] text-red-600 dark:text-red-400"
+                  }
+                >
+                  {oauthMessages.get(oauthResult)}
+                </p>
+              )}
 
-      {profile?.can_enroll_email && (
-        <Card id="account-email" className="space-y-3 p-4">
-          <div>
-            <h2 className="text-sm font-semibold">Account email</h2>
-            <p className="text-[13px] text-muted">
-              Verify an email address to enable email sign-in and password recovery.
-            </p>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="inline-flex shrink-0 items-center justify-center text-red-500" aria-hidden="true">
+                      <Play className="h-4 w-4 fill-current" />
+                    </span>
+                    <h2 className="truncate text-[15px] font-semibold">YouTube Publishing Account</h2>
+                  </div>
+                  <Badge
+                    tone={settings?.connected ? "success" : "neutral"}
+                    className="rounded-full px-2.5 py-0.5"
+                  >
+                    <span
+                      className={cn(
+                        "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                        settings?.connected ? "bg-emerald-500" : "bg-zinc-400",
+                      )}
+                    />
+                    {loading ? "Loading..." : settings?.connected ? "Connected" : "Disconnected"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted">
+                  {settings?.connected ? (
+                    <>
+                      Connected as{" "}
+                      <span className="font-medium text-foreground">
+                        {settings.posting_channel_name}
+                      </span>{" "}
+                      <span className="font-mono text-muted">({settings.posting_channel_id})</span>
+                    </>
+                  ) : (
+                    "Monitoring and draft review work without OAuth. Publishing starts disabled."
+                  )}
+                </p>
+              </div>
+
+              {settings?.connected ? (
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-muted/40 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-muted">
+                        Daily capacity used today (Asia/Kolkata)
+                      </p>
+                      <span className="shrink-0 font-mono text-xs tabular-nums text-foreground">
+                        {usedCount} of {dailyLimit} ({usagePct}%)
+                      </span>
+                    </div>
+                    <div
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted"
+                      role="progressbar"
+                      aria-valuenow={usedCount}
+                      aria-valuemin={0}
+                      aria-valuemax={dailyLimit}
+                      aria-label="Daily YouTube publishing capacity used"
+                    >
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        style={{ width: `${usagePct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-muted/40 p-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-foreground">Publishing switch</p>
+                      <p className="text-xs text-muted">
+                        Only approved comments are published when enabled
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.publishing_enabled}
+                        aria-label="Toggle YouTube publishing"
+                        disabled={busy}
+                        onClick={togglePublishing}
+                        className={cn(
+                          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+                          settings.publishing_enabled
+                            ? "bg-emerald-600"
+                            : "border-border bg-surface-muted",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
+                            settings.publishing_enabled ? "translate-x-4" : "translate-x-0.5",
+                          )}
+                        />
+                      </button>
+                      <span
+                        className={cn(
+                          "text-xs font-medium whitespace-nowrap",
+                          settings.publishing_enabled
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-muted",
+                        )}
+                      >
+                        {settings.publishing_enabled ? "Enabled" : "Paused"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={handleConnect}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Reconnect YouTube
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      className="border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300"
+                      onClick={handleDisconnect}
+                    >
+                      <Unlink className="h-3.5 w-3.5" />
+                      Disconnect &amp; Cancel Pending
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="border-t border-border pt-3">
+                  <Button
+                    disabled={busy || loading || !profile}
+                    onClick={handleConnect}
+                  >
+                    Connect YouTube Account
+                  </Button>
+                </div>
+              )}
+            </Card>
+
+            {profile?.workspace_id != null && <GoogleSignInCard />}
           </div>
-          <AccountEmailForm purpose="enroll" />
-        </Card>
-      )}
 
-      <GoogleSignInCard />
+          {/* Right Column: Telegram Alerts (or Google Sign-In in Legacy Scope) */}
+          <div className="min-w-0">
+            {profile?.workspace_id != null ? (
+              <TelegramSettingsCard onStatusChange={setTelegramStatus} />
+            ) : (
+              <GoogleSignInCard />
+            )}
+          </div>
+        </div>
+      </div>
 
-      <AutomationSettingsCard
-        initialSettings={settings}
-        onUpdated={(updated) => setSettings(updated)}
-      />
+      {/* TAB PANEL 2: Automation & Prompts */}
+      <div
+        id="panel-automation"
+        role="tabpanel"
+        aria-labelledby="tab-automation"
+        className={activeTab === "automation" ? "flex flex-col gap-4" : "hidden"}
+      >
+        <AutomationSettingsCard
+          initialSettings={settings}
+          onUpdated={(updated) => setSettings(updated)}
+        />
+      </div>
 
-      <Card className="p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
-              <Palette className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold">Appearance</h2>
+      {/* TAB PANEL 3: Account & Appearance */}
+      <div
+        id="panel-account"
+        role="tabpanel"
+        aria-labelledby="tab-account"
+        className={activeTab === "account" ? "flex flex-col gap-4" : "hidden"}
+      >
+        <Card className="p-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <Palette className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                <h2 className="text-[15px] font-semibold">Appearance</h2>
+              </div>
               <p className="text-xs text-muted">
                 Choose system preference or pin light/dark mode.
               </p>
             </div>
-          </div>
 
-          <div className="inline-flex w-fit shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-muted/60 p-1">
-            {(
-              [
-                { value: "system", label: "System", icon: Monitor },
-                { value: "light", label: "Light", icon: Sun },
-                { value: "dark", label: "Dark", icon: Moon },
-              ] as const
-            ).map(({ value, label, icon: Icon }) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={scheme === value ? "primary" : "ghost"}
-                onClick={() => selectScheme(value)}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </Button>
-            ))}
+            <div
+              role="group"
+              aria-label="Theme preference"
+              className="inline-flex h-8 w-fit shrink-0 items-center rounded-md border border-border bg-surface-muted/60 p-0.5"
+            >
+              {(
+                [
+                  { value: "system", label: "System" },
+                  { value: "light", label: "Light" },
+                  { value: "dark", label: "Dark" },
+                ] as const
+              ).map(({ value, label }) => {
+                const selected = scheme === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => selectScheme(value)}
+                    className={cn(
+                      "inline-flex h-7 cursor-pointer items-center justify-center rounded-sm px-3 text-xs font-medium whitespace-nowrap transition-colors",
+                      selected
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "text-muted hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
 
-      <CloseAccountCard />
+        {profile?.can_enroll_email && (
+          <Card id="account-email" className="space-y-3 p-4">
+            <div>
+              <h2 className="text-[15px] font-semibold">Account email</h2>
+              <p className="text-xs text-muted">
+                Verify an email address to enable email sign-in and password recovery.
+              </p>
+            </div>
+            <AccountEmailForm purpose="enroll" />
+          </Card>
+        )}
+
+        <CloseAccountCard />
+      </div>
     </div>
   );
 }
