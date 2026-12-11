@@ -20,7 +20,7 @@ import {
   fetchSampleChannelsCsv,
   PublishingSettings,
 } from "@/lib/api";
-import { Badge, Button, Card, Input, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 function subTone(status: string | undefined) {
@@ -40,6 +40,66 @@ function rowAccent(status: string | undefined): string {
 function formatStatusLabel(status: string | undefined): string {
   if (!status) return "Unknown";
   return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+interface TriStateOverrideControlProps {
+  label: string;
+  description: string;
+  value: boolean | null;
+  globalEnabled: boolean;
+  onChange: (next: boolean | null) => void;
+}
+
+function TriStateOverrideControl({
+  label,
+  description,
+  value,
+  globalEnabled,
+  onChange,
+}: TriStateOverrideControlProps) {
+  const options: { key: "global" | "on" | "off"; title: string; next: boolean | null }[] = [
+    { key: "global", title: `Global (${globalEnabled ? "On" : "Off"})`, next: null },
+    { key: "on", title: "On", next: true },
+    { key: "off", title: "Off", next: false },
+  ];
+
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-surface p-2.5">
+      <div className="space-y-0.5">
+        <p className="text-xs font-medium text-foreground">{label}</p>
+        <p className="text-[11px] leading-snug text-muted">{description}</p>
+      </div>
+      <div
+        role="group"
+        aria-label={label}
+        className="grid grid-cols-3 gap-1 rounded-md border border-border bg-surface-muted p-0.5"
+      >
+        {options.map((opt) => {
+          const active = value === opt.next;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(opt.next)}
+              className={cn(
+                "cursor-pointer rounded px-1.5 py-1 text-[11px] font-medium transition-colors",
+                active
+                  ? opt.next === true
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : opt.next === false
+                      ? "bg-amber-600 text-white shadow-xs"
+                      : "bg-surface text-foreground shadow-xs"
+                  : "text-muted hover:text-foreground",
+              )}
+            >
+              {opt.title}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export default function ChannelsPage() {
@@ -68,6 +128,11 @@ export default function ChannelsPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [editCategory, setEditCategory] = useState("");
+  const [editCustomPrompt, setEditCustomPrompt] = useState("");
+  const [editAutoReply, setEditAutoReply] = useState<boolean | null>(null);
+  const [editShortsComments, setEditShortsComments] = useState<boolean | null>(null);
+  const [editAutomation, setEditAutomation] = useState<boolean | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function loadChannels() {
     setLoading(true);
@@ -201,18 +266,25 @@ export default function ChannelsPage() {
 
   async function handleSaveEdit(id: number) {
     setError(null);
+    setSavingEdit(true);
     try {
       const updated = await apiFetch<Channel>(`/api/channels/${id}`, {
         method: "PUT",
         body: JSON.stringify({
           display_name: editName,
           category: editCategory,
+          custom_generation_prompt: editCustomPrompt.trim() || null,
+          auto_reply_enabled: editAutoReply,
+          shorts_comments_enabled: editShortsComments,
+          automation_enabled: editAutomation,
         }),
       });
       setChannels((prev) => prev.map((c) => (c.id === id ? updated : c)));
       setEditingId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update channel");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -638,6 +710,41 @@ export default function ChannelsPage() {
                               />
                               {formatStatusLabel(status)}
                             </Badge>
+                            {ch.automation_enabled === false && (
+                              <Badge tone="warning" className="rounded-full px-2">
+                                All events paused
+                              </Badge>
+                            )}
+                            {ch.automation_enabled === true && (
+                              <Badge tone="success" className="rounded-full px-2">
+                                All events ON
+                              </Badge>
+                            )}
+                            {ch.shorts_comments_enabled === false && (
+                              <Badge tone="neutral" className="rounded-full px-2">
+                                Shorts OFF
+                              </Badge>
+                            )}
+                            {ch.shorts_comments_enabled === true && (
+                              <Badge tone="success" className="rounded-full px-2">
+                                Shorts ON
+                              </Badge>
+                            )}
+                            {ch.auto_reply_enabled === true && (
+                              <Badge tone="success" className="rounded-full px-2">
+                                Auto-comment ON
+                              </Badge>
+                            )}
+                            {ch.auto_reply_enabled === false && (
+                              <Badge tone="neutral" className="rounded-full px-2">
+                                Auto-comment OFF
+                              </Badge>
+                            )}
+                            {ch.custom_generation_prompt && (
+                              <Badge tone="neutral" className="rounded-full px-2">
+                                Custom prompt
+                              </Badge>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
@@ -688,6 +795,10 @@ export default function ChannelsPage() {
                             setEditingId(ch.id);
                             setEditName(ch.display_name);
                             setEditCategory(ch.category);
+                            setEditCustomPrompt(ch.custom_generation_prompt ?? "");
+                            setEditAutoReply(ch.auto_reply_enabled ?? null);
+                            setEditShortsComments(ch.shorts_comments_enabled ?? null);
+                            setEditAutomation(ch.automation_enabled ?? null);
                           }}
                         >
                           Edit
@@ -704,26 +815,115 @@ export default function ChannelsPage() {
                     </div>
 
                     {isEditing && (
-                      <div className="mt-3 grid gap-2.5 border-t border-border pt-3 md:grid-cols-3">
-                        <Input
-                          aria-label="Edit display name"
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          placeholder="Display name"
-                        />
-                        <Input
-                          aria-label="Edit category"
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value)}
-                          placeholder="Category"
-                        />
+                      <div className="mt-3 space-y-3 border-t border-border pt-3">
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div>
+                            <Label htmlFor={`edit-name-${ch.id}`} className="mb-1 text-muted">
+                              Display name
+                            </Label>
+                            <Input
+                              id={`edit-name-${ch.id}`}
+                              aria-label="Edit display name"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              placeholder="Display name"
+                            />
+                          </div>
+                          <div>
+                            <Label htmlFor={`edit-category-${ch.id}`} className="mb-1 text-muted">
+                              Category
+                            </Label>
+                            <Input
+                              id={`edit-category-${ch.id}`}
+                              aria-label="Edit category"
+                              value={editCategory}
+                              onChange={(e) => setEditCategory(e.target.value)}
+                              placeholder="Category"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-3 rounded-md border border-border bg-surface-muted/30 p-3">
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-semibold text-foreground">
+                              Channel Overrides
+                            </p>
+                            <p className="text-[11px] text-muted">
+                              Leave any option on Global to follow Settings, or configure an
+                              override for this channel only.
+                            </p>
+                          </div>
+
+                          <div className="grid gap-2.5 md:grid-cols-3">
+                            <TriStateOverrideControl
+                              label="All events"
+                              description="Draft generation, alerts, and reply notifications for this channel."
+                              value={editAutomation}
+                              globalEnabled={settings?.automation_enabled ?? true}
+                              onChange={setEditAutomation}
+                            />
+                            <TriStateOverrideControl
+                              label="Short video comments"
+                              description="Comment generation, suggestions, and alerts on YouTube Shorts."
+                              value={editShortsComments}
+                              globalEnabled={settings?.shorts_comments_enabled ?? true}
+                              onChange={setEditShortsComments}
+                            />
+                            <TriStateOverrideControl
+                              label="Auto-comment"
+                              description="Auto-schedule the top draft on new videos from this channel."
+                              value={editAutoReply}
+                              globalEnabled={settings?.auto_reply_enabled ?? false}
+                              onChange={setEditAutoReply}
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <Label htmlFor={`edit-prompt-${ch.id}`} className="text-foreground">
+                                Custom prompt for comments
+                              </Label>
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="text-muted">
+                                  {editCustomPrompt.trim()
+                                    ? "Channel override active"
+                                    : "Inheriting global prompt from Settings"}
+                                </span>
+                                {editCustomPrompt.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditCustomPrompt("")}
+                                    className="cursor-pointer font-medium text-primary hover:underline"
+                                  >
+                                    Reset to global
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <Textarea
+                              id={`edit-prompt-${ch.id}`}
+                              aria-label="Custom prompt for comments"
+                              rows={3}
+                              maxLength={20000}
+                              value={editCustomPrompt}
+                              onChange={(e) => setEditCustomPrompt(e.target.value)}
+                              placeholder="Leave blank to inherit global prompt from Settings..."
+                            />
+                          </div>
+                        </div>
+
                         <div className="flex gap-1.5">
-                          <Button size="sm" onClick={() => handleSaveEdit(ch.id)}>
-                            Save
+                          <Button
+                            size="sm"
+                            disabled={savingEdit}
+                            onClick={() => handleSaveEdit(ch.id)}
+                          >
+                            {savingEdit ? "Saving..." : "Save"}
                           </Button>
                           <Button
                             variant="outline"
                             size="sm"
+                            disabled={savingEdit}
                             onClick={() => setEditingId(null)}
                           >
                             Cancel

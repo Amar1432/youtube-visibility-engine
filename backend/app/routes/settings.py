@@ -182,7 +182,7 @@ async def update_settings_state(
     ):
         reschedule_reply_checker(
             app_settings.reply_check_interval_seconds,
-            enabled=app_settings.reply_polling_enabled and app_settings.automation_enabled,
+            enabled=app_settings.reply_polling_enabled,
         )
 
     return await _build_settings_response(db, workspace_id)

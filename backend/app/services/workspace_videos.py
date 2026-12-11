@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, time, timedelta
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, exists, func, literal, select, update
@@ -21,7 +22,55 @@ from app.services.limits import get_effective_platform_limits
 _KOLKATA = ZoneInfo("Asia/Kolkata")
 WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
 AUTOMATION_DISABLED_REASON = "Draft generation and alerts paused in Settings"
+CHANNEL_AUTOMATION_DISABLED_REASON = "Draft generation and alerts paused for this channel"
 SHORTS_DISABLED_REASON = "Short video comments disabled in Settings"
+CHANNEL_SHORTS_DISABLED_REASON = "Short video comments disabled for this channel"
+
+
+class EffectiveChannelSettings(NamedTuple):
+    """Resolved per-channel settings falling back to workspace/global defaults."""
+
+    automation_enabled: bool
+    shorts_comments_enabled: bool
+    auto_reply_enabled: bool
+    custom_generation_prompt: str | None
+    automation_disabled_reason: str
+    shorts_disabled_reason: str
+
+
+def resolve_effective_channel_settings(
+    app_settings: AppSettings,
+    source: WorkspaceFollow | Channel | None,
+) -> EffectiveChannelSettings:
+    """Resolve effective channel automation rules, letting configured channel overrides win."""
+    ch_auto = source.automation_enabled if source is not None else None
+    ch_shorts = source.shorts_comments_enabled if source is not None else None
+    ch_reply = source.auto_reply_enabled if source is not None else None
+    ch_prompt = source.custom_generation_prompt if source is not None else None
+    return EffectiveChannelSettings(
+        automation_enabled=(
+            bool(ch_auto) if ch_auto is not None else bool(app_settings.automation_enabled)
+        ),
+        shorts_comments_enabled=(
+            bool(ch_shorts)
+            if ch_shorts is not None
+            else bool(app_settings.shorts_comments_enabled)
+        ),
+        auto_reply_enabled=(
+            bool(ch_reply) if ch_reply is not None else bool(app_settings.auto_reply_enabled)
+        ),
+        custom_generation_prompt=(
+            ch_prompt if ch_prompt is not None else app_settings.custom_generation_prompt
+        ),
+        automation_disabled_reason=(
+            CHANNEL_AUTOMATION_DISABLED_REASON
+            if ch_auto is False
+            else AUTOMATION_DISABLED_REASON
+        ),
+        shorts_disabled_reason=(
+            CHANNEL_SHORTS_DISABLED_REASON if ch_shorts is False else SHORTS_DISABLED_REASON
+        ),
+    )
 
 
 def next_kolkata_midnight(now: datetime) -> datetime:
@@ -93,8 +142,20 @@ def eligible_follow(video: Video):
 
 
 async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
-    automation_allowed = func.coalesce(AppSettings.automation_enabled, True)
-    shorts_allowed = func.coalesce(AppSettings.shorts_comments_enabled, True)
+    automation_allowed = func.coalesce(
+        WorkspaceFollow.automation_enabled, AppSettings.automation_enabled, True
+    )
+    shorts_allowed = func.coalesce(
+        WorkspaceFollow.shorts_comments_enabled, AppSettings.shorts_comments_enabled, True
+    )
+    automation_reason = case(
+        (WorkspaceFollow.automation_enabled.is_(False), CHANNEL_AUTOMATION_DISABLED_REASON),
+        else_=AUTOMATION_DISABLED_REASON,
+    )
+    shorts_reason = case(
+        (WorkspaceFollow.shorts_comments_enabled.is_(False), CHANNEL_SHORTS_DISABLED_REASON),
+        else_=SHORTS_DISABLED_REASON,
+    )
     if video.is_short:
         state_expr = case(
             (~automation_allowed, "skipped"),
@@ -102,13 +163,13 @@ async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
             else_="eligible",
         )
         reason_expr = case(
-            (~automation_allowed, AUTOMATION_DISABLED_REASON),
-            (~shorts_allowed, SHORTS_DISABLED_REASON),
+            (~automation_allowed, automation_reason),
+            (~shorts_allowed, shorts_reason),
             else_=None,
         )
     else:
         state_expr = case((automation_allowed, "eligible"), else_="skipped")
-        reason_expr = case((automation_allowed, None), else_=AUTOMATION_DISABLED_REASON)
+        reason_expr = case((automation_allowed, None), else_=automation_reason)
     query = (
         select(
             WorkspaceFollow.workspace_id,
@@ -156,10 +217,23 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     )
     automation_disabled_work = exists(
         select(literal(1))
-        .select_from(AppSettings)
+        .select_from(WorkspaceFollow)
+        .outerjoin(AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id)
         .where(
-            AppSettings.workspace_id == WorkspaceVideo.workspace_id,
-            AppSettings.automation_enabled.is_(False),
+            WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+            WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+            func.coalesce(
+                WorkspaceFollow.automation_enabled, AppSettings.automation_enabled, True
+            ).is_(False),
+        )
+    )
+    channel_automation_disabled = exists(
+        select(literal(1))
+        .select_from(WorkspaceFollow)
+        .where(
+            WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+            WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+            WorkspaceFollow.automation_enabled.is_(False),
         )
     )
     await db.execute(
@@ -167,7 +241,10 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
         .where(due_filter, automation_disabled_work)
         .values(
             processing_state="skipped",
-            status_reason=AUTOMATION_DISABLED_REASON,
+            status_reason=case(
+                (channel_automation_disabled, CHANNEL_AUTOMATION_DISABLED_REASON),
+                else_=AUTOMATION_DISABLED_REASON,
+            ),
             ready_at=now,
             claimed_at=None,
             next_retry_at=None,
@@ -177,11 +254,27 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     shorts_disabled_work = exists(
         select(literal(1))
         .select_from(Video)
-        .join(AppSettings, AppSettings.workspace_id == WorkspaceVideo.workspace_id)
+        .join(
+            WorkspaceFollow,
+            (WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id)
+            & (WorkspaceFollow.channel_id == WorkspaceVideo.channel_id),
+        )
+        .outerjoin(AppSettings, AppSettings.workspace_id == WorkspaceVideo.workspace_id)
         .where(
             Video.id == WorkspaceVideo.video_id,
             Video.is_short.is_(True),
-            AppSettings.shorts_comments_enabled.is_(False),
+            func.coalesce(
+                WorkspaceFollow.shorts_comments_enabled, AppSettings.shorts_comments_enabled, True
+            ).is_(False),
+        )
+    )
+    channel_shorts_disabled = exists(
+        select(literal(1))
+        .select_from(WorkspaceFollow)
+        .where(
+            WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+            WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+            WorkspaceFollow.shorts_comments_enabled.is_(False),
         )
     )
     await db.execute(
@@ -189,7 +282,10 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
         .where(due_filter, shorts_disabled_work)
         .values(
             processing_state="skipped",
-            status_reason=SHORTS_DISABLED_REASON,
+            status_reason=case(
+                (channel_shorts_disabled, CHANNEL_SHORTS_DISABLED_REASON),
+                else_=SHORTS_DISABLED_REASON,
+            ),
             ready_at=now,
             claimed_at=None,
             next_retry_at=None,

@@ -32,6 +32,10 @@ from app.services.subscriptions import (
     send_hub_request,
     stage_hub_request,
 )
+from app.services.workspace_telegram import (
+    clear_pending_channel_alerts,
+    is_workspace_automation_enabled,
+)
 from app.services.youtube import (
     YouTubeAPIError,
     YouTubeChannelInfo,
@@ -160,6 +164,11 @@ def _parse_bulk_channels_csv(
     return parsed
 
 
+def _normalize_prompt(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip()
+    return cleaned or None
+
+
 def _to_channel_response(
     channel: Channel,
     follow: WorkspaceFollow | None = None,
@@ -193,6 +202,10 @@ def _to_channel_response(
         category=preferences.category,
         monitoring_started_at=preferences.monitoring_started_at,
         is_active=preferences.is_active,
+        custom_generation_prompt=preferences.custom_generation_prompt,
+        auto_reply_enabled=preferences.auto_reply_enabled,
+        shorts_comments_enabled=preferences.shorts_comments_enabled,
+        automation_enabled=preferences.automation_enabled,
         subscription=sub_resp,
         metadata_retry_at=metadata_retry_at,
     )
@@ -476,6 +489,10 @@ async def create_channel(
     channel.category = payload.category.strip()
     channel.monitoring_started_at = monitoring_start
     channel.is_active = True
+    channel.custom_generation_prompt = _normalize_prompt(payload.custom_generation_prompt)
+    channel.auto_reply_enabled = payload.auto_reply_enabled
+    channel.shorts_comments_enabled = payload.shorts_comments_enabled
+    channel.automation_enabled = payload.automation_enabled
     await _commit_lease_change(db, channel)
     return _to_channel_response(channel)
 
@@ -542,6 +559,10 @@ async def _create_follow(
         "category": payload.category.strip(),
         "monitoring_started_at": datetime.now(UTC),
         "is_active": True,
+        "custom_generation_prompt": _normalize_prompt(payload.custom_generation_prompt),
+        "auto_reply_enabled": payload.auto_reply_enabled,
+        "shorts_comments_enabled": payload.shorts_comments_enabled,
+        "automation_enabled": payload.automation_enabled,
     }
     follow = await db.scalar(
         insert(WorkspaceFollow)
@@ -594,6 +615,21 @@ async def _cancel_channel_posts(db: AsyncSession, channel_id: int, workspace_id:
     )
 
 
+def _apply_channel_updates(target: WorkspaceFollow | Channel, payload: ChannelUpdate) -> None:
+    if payload.display_name is not None:
+        target.display_name = payload.display_name.strip()
+    if payload.category is not None:
+        target.category = payload.category.strip()
+    if "custom_generation_prompt" in payload.model_fields_set:
+        target.custom_generation_prompt = _normalize_prompt(payload.custom_generation_prompt)
+    if "auto_reply_enabled" in payload.model_fields_set:
+        target.auto_reply_enabled = payload.auto_reply_enabled
+    if "shorts_comments_enabled" in payload.model_fields_set:
+        target.shorts_comments_enabled = payload.shorts_comments_enabled
+    if "automation_enabled" in payload.model_fields_set:
+        target.automation_enabled = payload.automation_enabled
+
+
 @router.put("/{channel_id}", response_model=ChannelResponse)
 async def update_channel(
     channel_id: int,
@@ -601,13 +637,17 @@ async def update_channel(
     workspace_id: WorkspaceWrite,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ChannelResponse:
-    """Update a monitored channel's display name or category."""
+    """Update a monitored channel's display name, category, and per-channel overrides."""
     if workspace_id is not None:
         channel, follow = await _lock_follow(db, workspace_id, channel_id)
-        if payload.display_name is not None:
-            follow.display_name = payload.display_name.strip()
-        if payload.category is not None:
-            follow.category = payload.category.strip()
+        _apply_channel_updates(follow, payload)
+        eff_automation = (
+            follow.automation_enabled
+            if follow.automation_enabled is not None
+            else await is_workspace_automation_enabled(db, workspace_id)
+        )
+        if not eff_automation:
+            await clear_pending_channel_alerts(db, workspace_id, channel_id)
         await db.commit()
         return _to_channel_response(channel, follow)
 
@@ -621,10 +661,7 @@ async def update_channel(
     if channel is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
 
-    if payload.display_name is not None:
-        channel.display_name = payload.display_name.strip()
-    if payload.category is not None:
-        channel.category = payload.category.strip()
+    _apply_channel_updates(channel, payload)
 
     await db.commit()
     await db.refresh(channel, attribute_names=["subscription"])

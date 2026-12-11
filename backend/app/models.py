@@ -171,6 +171,10 @@ class WorkspaceFollow(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto_reply_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    shorts_comments_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    automation_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class Channel(Base):
@@ -191,6 +195,10 @@ class Channel(Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto_reply_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    shorts_comments_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    automation_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

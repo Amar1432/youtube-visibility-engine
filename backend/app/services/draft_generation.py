@@ -46,10 +46,9 @@ from app.services.telegram import TelegramDraftItem, send_drafts_alert
 from app.services.transcript import fetch_video_transcript
 from app.services.workspace_telegram import enqueue_alert
 from app.services.workspace_videos import (
-    AUTOMATION_DISABLED_REASON,
-    SHORTS_DISABLED_REASON,
     eligible_follow,
     lock_video_state,
+    resolve_effective_channel_settings,
 )
 from app.services.youtube import YouTubeAPIError, rate_video
 
@@ -68,11 +67,7 @@ async def _apply_post_generation_automation(
     if not draft_snapshots:
         return False
     app_settings = await get_or_create_app_settings(session, workspace_id)
-    if not (app_settings.auto_like_enabled or app_settings.auto_reply_enabled):
-        return False
-
     auto_like_enabled = app_settings.auto_like_enabled
-    auto_comment_enabled = app_settings.auto_reply_enabled
     publish_delay = app_settings.publish_delay_seconds
 
     if workspace_id is not None:
@@ -92,6 +87,16 @@ async def _apply_post_generation_automation(
         select(Video).options(selectinload(Video.channel)).where(Video.id == video_id)
     )
     if video_row is None or not await active_source(session, video_row, workspace_id):
+        return False
+
+    source = (
+        await session.get(WorkspaceFollow, (workspace_id, video_row.channel_id))
+        if workspace_id is not None
+        else video_row.channel
+    )
+    eff = resolve_effective_channel_settings(app_settings, source)
+    auto_comment_enabled = eff.auto_reply_enabled
+    if not eff.automation_enabled or not (auto_like_enabled or auto_comment_enabled):
         return False
 
     account = await session.scalar(
@@ -318,18 +323,19 @@ async def generate_drafts_for_video(
         return
 
     app_settings = await get_or_create_app_settings(session, workspace_id)
-    if not app_settings.automation_enabled or (
-        video.is_short and not app_settings.shorts_comments_enabled
-    ):
+    if workspace_id is not None:
+        source = await session.get(WorkspaceFollow, (workspace_id, video.channel_id))
+    eff = resolve_effective_channel_settings(app_settings, source)
+    if not eff.automation_enabled or (video.is_short and not eff.shorts_comments_enabled):
         if workspace_id is not None:
             work = await _lock_workspace_claim(session, video, workspace_id, claimed_at)
             if work is None:
                 return
         work.processing_state = "skipped"
         work.status_reason = (
-            AUTOMATION_DISABLED_REASON
-            if not app_settings.automation_enabled
-            else SHORTS_DISABLED_REASON
+            eff.automation_disabled_reason
+            if not eff.automation_enabled
+            else eff.shorts_disabled_reason
         )
         work.last_error = None
         work.ready_at = now
@@ -382,7 +388,7 @@ async def generate_drafts_for_video(
     try:
         gen_kwargs: dict[str, Any] = {
             "comment_language": app_settings.comment_language,
-            "custom_prompt": app_settings.custom_generation_prompt,
+            "custom_prompt": eff.custom_generation_prompt,
         }
         if transcript:
             gen_kwargs["transcript"] = transcript
@@ -473,7 +479,7 @@ async def generate_drafts_for_video(
                 failed_tones=valid_failed[: target_count - len(accepted)],
                 accepted_texts=[d.text for d in accepted],
                 comment_language=app_settings.comment_language,
-                custom_prompt=app_settings.custom_generation_prompt,
+                custom_prompt=eff.custom_generation_prompt,
                 **transcript_kwargs,
             )
             repl_comments = repl_output.get("comments")
@@ -558,16 +564,20 @@ async def generate_drafts_for_video(
     )
 
     if workspace_id is None and draft_snapshots and not auto_scheduled:
-        await send_drafts_alert(
-            channel_name=channel_display_name,
-            video_title=title,
-            youtube_video_id=yt_video_id_val,
-            drafts=[
-                TelegramDraftItem(
-                    tone=tone,
-                    rank_score=rank_score,
-                    text=text,
-                )
-                for _, tone, rank_score, _, text in draft_snapshots
-            ],
+        legacy_eff = resolve_effective_channel_settings(
+            await get_or_create_app_settings(session, None), channel
         )
+        if legacy_eff.automation_enabled:
+            await send_drafts_alert(
+                channel_name=channel_display_name,
+                video_title=title,
+                youtube_video_id=yt_video_id_val,
+                drafts=[
+                    TelegramDraftItem(
+                        tone=tone,
+                        rank_score=rank_score,
+                        text=text,
+                    )
+                    for _, tone, rank_score, _, text in draft_snapshots
+                ],
+            )

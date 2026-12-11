@@ -88,13 +88,21 @@ class ChannelCreate(BaseModel):
     display_name: str | None = Field(default=None, max_length=255)
     category: str = Field(default="", max_length=100)
     monitoring_started_at: datetime | None = None
+    custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    auto_reply_enabled: bool | None = None
+    shorts_comments_enabled: bool | None = None
+    automation_enabled: bool | None = None
 
 
 class ChannelUpdate(BaseModel):
-    """Editable channel label and category."""
+    """Editable channel label, category, and per-channel automation overrides."""
 
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     category: str | None = Field(default=None, max_length=100)
+    custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    auto_reply_enabled: bool | None = None
+    shorts_comments_enabled: bool | None = None
+    automation_enabled: bool | None = None
 
 
 class ChannelResponse(BaseModel):
@@ -107,6 +115,10 @@ class ChannelResponse(BaseModel):
     category: str
     monitoring_started_at: datetime
     is_active: bool
+    custom_generation_prompt: str | None = None
+    auto_reply_enabled: bool | None = None
+    shorts_comments_enabled: bool | None = None
+    automation_enabled: bool | None = None
     subscription: SubscriptionResponse | None
     metadata_retry_at: datetime | None = None
 

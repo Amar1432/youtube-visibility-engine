@@ -127,6 +127,10 @@ export interface Channel {
   category: string;
   monitoring_started_at: string;
   is_active: boolean;
+  custom_generation_prompt?: string | null;
+  auto_reply_enabled?: boolean | null;
+  shorts_comments_enabled?: boolean | null;
+  automation_enabled?: boolean | null;
   subscription: Subscription | null;
   metadata_retry_at: string | null;
 }

@@ -19,6 +19,7 @@ from app.models import (
     TelegramBinding,
     TelegramUpdate,
     Video,
+    WorkspaceFollow,
 )
 from app.services.oauth import OAuthError, decrypt_token
 from app.services.telegram import TelegramError, telegram_api
@@ -40,8 +41,80 @@ async def is_workspace_automation_enabled(db: AsyncSession, workspace_id: int) -
     return True if enabled is None else bool(enabled)
 
 
+async def is_video_automation_enabled(
+    db: AsyncSession, workspace_id: int, video_id: int
+) -> bool:
+    row = (
+        await db.execute(
+            select(WorkspaceFollow.automation_enabled, AppSettings.automation_enabled)
+            .select_from(Video)
+            .outerjoin(
+                WorkspaceFollow,
+                (WorkspaceFollow.workspace_id == workspace_id)
+                & (WorkspaceFollow.channel_id == Video.channel_id),
+            )
+            .outerjoin(AppSettings, AppSettings.workspace_id == workspace_id)
+            .where(Video.id == video_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return await is_workspace_automation_enabled(db, workspace_id)
+    channel_override, global_enabled = row
+    if channel_override is not None:
+        return bool(channel_override)
+    return True if global_enabled is None else bool(global_enabled)
+
+
 async def clear_pending_alerts(db: AsyncSession, workspace_id: int) -> None:
-    await db.execute(delete(TelegramAlert).where(TelegramAlert.workspace_id == workspace_id))
+    """Clear pending alerts for channels inheriting global pause (preserving True overrides)."""
+    kept_channels = select(WorkspaceFollow.channel_id).where(
+        WorkspaceFollow.workspace_id == workspace_id,
+        WorkspaceFollow.automation_enabled.is_(True),
+    )
+    kept_videos = select(Video.id).where(Video.channel_id.in_(kept_channels))
+    kept_replies = (
+        select(CommentReply.id)
+        .join(Comment, Comment.id == CommentReply.comment_id)
+        .where(Comment.workspace_id == workspace_id, Comment.video_id.in_(kept_videos))
+    )
+    await db.execute(
+        delete(TelegramAlert).where(
+            TelegramAlert.workspace_id == workspace_id,
+            ~((TelegramAlert.kind == "drafts") & TelegramAlert.target_id.in_(kept_videos)),
+            ~((TelegramAlert.kind == "reply") & TelegramAlert.target_id.in_(kept_replies)),
+        )
+    )
+
+
+async def clear_pending_channel_alerts(
+    db: AsyncSession, workspace_id: int, channel_id: int
+) -> None:
+    channel_videos = select(Video.id).where(Video.channel_id == channel_id)
+    channel_replies = (
+        select(CommentReply.id)
+        .join(Comment, Comment.id == CommentReply.comment_id)
+        .join(Video, Video.id == Comment.video_id)
+        .where(Comment.workspace_id == workspace_id, Video.channel_id == channel_id)
+    )
+    await db.execute(
+        delete(TelegramAlert).where(
+            TelegramAlert.workspace_id == workspace_id,
+            ((TelegramAlert.kind == "drafts") & TelegramAlert.target_id.in_(channel_videos))
+            | ((TelegramAlert.kind == "reply") & TelegramAlert.target_id.in_(channel_replies)),
+        )
+    )
+
+
+async def _resolve_alert_video_id(
+    db: AsyncSession, workspace_id: int, kind: str, target_id: int
+) -> int | None:
+    if kind == "drafts":
+        return target_id
+    return await db.scalar(
+        select(Comment.video_id)
+        .join(CommentReply, CommentReply.comment_id == Comment.id)
+        .where(Comment.workspace_id == workspace_id, CommentReply.id == target_id)
+    )
 
 
 async def enqueue_alert(
@@ -49,7 +122,11 @@ async def enqueue_alert(
 ) -> None:
     # Read a snapshot without locking the binding inside the draft/reply transaction.
     # Delivery verifies the current binding again under lock before sending.
-    if not await is_workspace_automation_enabled(db, workspace_id):
+    video_id = await _resolve_alert_video_id(db, workspace_id, kind, target_id)
+    if video_id is not None:
+        if not await is_video_automation_enabled(db, workspace_id, video_id):
+            return
+    elif not await is_workspace_automation_enabled(db, workspace_id):
         return
     binding = await db.get(TelegramBinding, workspace_id)
     if (
@@ -180,7 +257,6 @@ async def _deliver_alert(key: tuple[int, str, int]) -> None:
             or binding.chat_id != alert.chat_id
             or binding.chat_confirmed_at != alert.chat_confirmed_at
             or not _allows_alert(binding, alert.kind)
-            or not await is_workspace_automation_enabled(db, alert.workspace_id)
             or alert.expires_at <= now
         ):
             await db.delete(alert)
@@ -200,6 +276,9 @@ async def _deliver_alert(key: tuple[int, str, int]) -> None:
                 return
             text, reply, video_id = result
             buttons = []
+        if not await is_video_automation_enabled(db, alert.workspace_id, video_id):
+            await db.delete(alert)
+            return
         queue_url = f"{get_settings().public_base_url.rstrip('/')}/queue?video={video_id}"
         buttons.append([{"text": "Open review queue", "url": queue_url}])
         try:

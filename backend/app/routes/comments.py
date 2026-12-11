@@ -61,6 +61,7 @@ from app.services.workspace_videos import (
     lock_workspace,
     next_kolkata_midnight,
     record_generation_attempt,
+    resolve_effective_channel_settings,
     select_video_rows,
 )
 from app.services.youtube import (
@@ -681,15 +682,16 @@ async def regenerate_comment(
         await lock_global_generation_budget(db)
     comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
     app_settings = await get_or_create_app_settings(db, workspace_id)
-    if not app_settings.automation_enabled:
+    eff = resolve_effective_channel_settings(app_settings, source)
+    if not eff.automation_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Draft generation and alerts are paused in Settings",
+            detail=eff.automation_disabled_reason,
         )
-    if comment.video.is_short and not app_settings.shorts_comments_enabled:
+    if comment.video.is_short and not eff.shorts_comments_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Comment generation and suggestions for short videos are disabled in Settings",
+            detail=eff.shorts_disabled_reason,
         )
     if workspace_id is not None:
         # Commit the charge before the provider call so a failed attempt still counts.
@@ -713,6 +715,7 @@ async def regenerate_comment(
         await db.commit()
         comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
         app_settings = await get_or_create_app_settings(db, workspace_id)
+        eff = resolve_effective_channel_settings(app_settings, source)
 
     video = comment.video
     comparison_texts = await _get_comparison_texts(
@@ -732,7 +735,7 @@ async def regenerate_comment(
             failed_tones=[(comment.tone, ["Admin requested a fresh alternative"])],
             accepted_texts=comparison_texts + [comment.text],
             comment_language=app_settings.comment_language,
-            custom_prompt=app_settings.custom_generation_prompt,
+            custom_prompt=eff.custom_generation_prompt,
             **transcript_kwargs,
         )
     except NebiusError as exc:

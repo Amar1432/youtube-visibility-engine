@@ -3,7 +3,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import case, delete, exists, or_, select, update
+from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -34,11 +34,14 @@ from app.services.subscriptions import (
 from app.services.workspace_telegram import deliver_telegram_alerts, prune_telegram_updates
 from app.services.workspace_videos import (
     AUTOMATION_DISABLED_REASON,
+    CHANNEL_AUTOMATION_DISABLED_REASON,
+    CHANNEL_SHORTS_DISABLED_REASON,
     SHORTS_DISABLED_REASON,
     claim_workspace_video,
     eligible_follow,
     enqueue_workspace_videos,
     follows_upload,
+    resolve_effective_channel_settings,
 )
 from app.services.youtube import (
     YouTubeAPIError,
@@ -219,10 +222,11 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 ):
                     if not shared:
                         legacy_settings = await get_or_create_app_settings(session, None)
-                        if not legacy_settings.automation_enabled:
-                            state, reason = "skipped", AUTOMATION_DISABLED_REASON
-                        elif meta.is_short and not legacy_settings.shorts_comments_enabled:
-                            state, reason = "skipped", SHORTS_DISABLED_REASON
+                        eff = resolve_effective_channel_settings(legacy_settings, channel)
+                        if not eff.automation_enabled:
+                            state, reason = "skipped", eff.automation_disabled_reason
+                        elif meta.is_short and not eff.shorts_comments_enabled:
+                            state, reason = "skipped", eff.shorts_disabled_reason
                         else:
                             state, reason = "eligible", None
                             video.ready_at = datetime.now(UTC)
@@ -242,16 +246,48 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 )
             )
             automation_disabled = exists(
-                select(AppSettings.id).where(
-                    AppSettings.workspace_id == WorkspaceVideo.workspace_id,
-                    AppSettings.automation_enabled.is_(False),
+                select(WorkspaceFollow.workspace_id)
+                .outerjoin(AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id)
+                .where(
+                    WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+                    WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+                    func.coalesce(
+                        WorkspaceFollow.automation_enabled, AppSettings.automation_enabled, True
+                    ).is_(False),
                 )
+            )
+            channel_automation_disabled = exists(
+                select(WorkspaceFollow.workspace_id).where(
+                    WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+                    WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+                    WorkspaceFollow.automation_enabled.is_(False),
+                )
+            )
+            automation_reason = case(
+                (channel_automation_disabled, CHANNEL_AUTOMATION_DISABLED_REASON),
+                else_=AUTOMATION_DISABLED_REASON,
             )
             if video.is_short:
                 shorts_disabled = exists(
-                    select(AppSettings.id).where(
-                        AppSettings.workspace_id == WorkspaceVideo.workspace_id,
-                        AppSettings.shorts_comments_enabled.is_(False),
+                    select(WorkspaceFollow.workspace_id)
+                    .outerjoin(
+                        AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id
+                    )
+                    .where(
+                        WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+                        WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+                        func.coalesce(
+                            WorkspaceFollow.shorts_comments_enabled,
+                            AppSettings.shorts_comments_enabled,
+                            True,
+                        ).is_(False),
+                    )
+                )
+                channel_shorts_disabled = exists(
+                    select(WorkspaceFollow.workspace_id).where(
+                        WorkspaceFollow.workspace_id == WorkspaceVideo.workspace_id,
+                        WorkspaceFollow.channel_id == WorkspaceVideo.channel_id,
+                        WorkspaceFollow.shorts_comments_enabled.is_(False),
                     )
                 )
                 owner_state = case(
@@ -262,8 +298,14 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 )
                 owner_reason = case(
                     (~eligible, "Source channel removed or started later"),
-                    (automation_disabled, AUTOMATION_DISABLED_REASON),
-                    (shorts_disabled, SHORTS_DISABLED_REASON),
+                    (automation_disabled, automation_reason),
+                    (
+                        shorts_disabled,
+                        case(
+                            (channel_shorts_disabled, CHANNEL_SHORTS_DISABLED_REASON),
+                            else_=SHORTS_DISABLED_REASON,
+                        ),
+                    ),
                     else_=None,
                 )
             else:
@@ -274,7 +316,7 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 )
                 owner_reason = case(
                     (~eligible, "Source channel removed or started later"),
-                    (automation_disabled, AUTOMATION_DISABLED_REASON),
+                    (automation_disabled, automation_reason),
                     else_=None,
                 )
         else:
