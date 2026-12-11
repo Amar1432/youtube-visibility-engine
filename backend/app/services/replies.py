@@ -37,6 +37,7 @@ async def poll_workspace_replies() -> None:
                 .where(
                     User.is_active.is_(True),
                     Workspace.closed_at.is_(None),
+                    func.coalesce(AppSettings.automation_enabled, True),
                     func.coalesce(AppSettings.reply_polling_enabled, True),
                     (AppSettings.last_reply_poll_at.is_(None))
                     | (
@@ -61,9 +62,13 @@ async def poll_workspace_replies() -> None:
                 .execution_options(populate_existing=True)
             )
             interval = timedelta(seconds=app_settings.reply_check_interval_seconds)
-            if not app_settings.reply_polling_enabled or (
-                app_settings.last_reply_poll_at is not None
-                and app_settings.last_reply_poll_at + interval > now
+            if (
+                not app_settings.automation_enabled
+                or not app_settings.reply_polling_enabled
+                or (
+                    app_settings.last_reply_poll_at is not None
+                    and app_settings.last_reply_poll_at + interval > now
+                )
             ):
                 continue
             app_settings.last_reply_poll_at = now
@@ -78,12 +83,14 @@ async def sync_comment_replies(
     cutoff = now - timedelta(days=30)
 
     async with async_session_factory() as session:
-        if not force:
-            if workspace_id is None and await legacy_owner_migrated(session):
-                return {"checked_comments": 0, "new_replies": 0}
-            app_settings = await get_or_create_app_settings(session, workspace_id)
-            if not app_settings.reply_polling_enabled:
-                return {"checked_comments": 0, "new_replies": 0}
+        if workspace_id is None and not force and await legacy_owner_migrated(session):
+            return {"checked_comments": 0, "new_replies": 0}
+        app_settings = await get_or_create_app_settings(session, workspace_id)
+        if not force and (
+            not app_settings.automation_enabled or not app_settings.reply_polling_enabled
+        ):
+            return {"checked_comments": 0, "new_replies": 0}
+        alerts_enabled = app_settings.automation_enabled
         stmt = (
             select(Comment)
             .options(selectinload(Comment.video).selectinload(Video.channel))
@@ -133,6 +140,10 @@ async def sync_comment_replies(
 
         if not new_replies:
             return {"checked_comments": len(by_yt_id), "new_replies": 0}
+
+        if not alerts_enabled:
+            await session.commit()
+            return {"checked_comments": len(by_yt_id), "new_replies": len(new_replies)}
 
         for comment, reply_row in new_replies:
             is_self_reply = bool(

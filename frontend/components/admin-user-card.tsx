@@ -187,6 +187,27 @@ export function AdminUserCard({
     });
   }
 
+  async function toggleWorkspaceAutomation() {
+    if (item.workspace_id === null) return;
+    const nextEnabled = !(item.automation_enabled ?? true);
+    await runAction(async () => {
+      const updated = await apiFetch<AdminUserItem>(
+        `/api/admin/workspaces/${item.workspace_id}/limits`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ automation_enabled: nextEnabled }),
+        },
+      );
+      syncDraftInputs(updated);
+      onUpdated(updated);
+      onNotice(
+        nextEnabled
+          ? `Resumed alerts and draft generation for ${displayName}.`
+          : `Stopped all alerts and draft generation for ${displayName}.`,
+      );
+    });
+  }
+
   return (
     <>
       <tr className="transition-colors hover:bg-surface-muted/40">
@@ -216,6 +237,9 @@ export function AdminUserCard({
             <Badge tone={item.telegram_connected ? "success" : "neutral"}>
               {item.telegram_connected ? "Telegram Connected" : "Telegram Disconnected"}
             </Badge>
+            {item.automation_enabled === false && (
+              <Badge tone="warning">Alerts &amp; Drafts Paused</Badge>
+            )}
           </div>
         </td>
 
@@ -328,6 +352,29 @@ export function AdminUserCard({
                         className="mt-1 font-mono tabular-nums"
                       />
                     </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface p-3">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">
+                        Alerts, Notifications &amp; Draft Generation
+                      </p>
+                      <p className="text-xs text-muted">
+                        {item.automation_enabled === false
+                          ? "Paused for this user. No Telegram alerts, polling, or AI drafts will run."
+                          : "Active. User receives Telegram alerts and AI draft generation."}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={item.automation_enabled === false ? "primary" : "outline"}
+                      size="sm"
+                      disabled={busy}
+                      onClick={toggleWorkspaceAutomation}
+                    >
+                      {item.automation_enabled === false
+                        ? "Resume Alerts & Drafts"
+                        : "Stop Alerts & Drafts"}
+                    </Button>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" size="sm" disabled={busy}>

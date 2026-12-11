@@ -20,6 +20,7 @@ from app.services.publishing import (
     count_daily_capacity_used,
     lock_publish_scope,
 )
+from app.services.workspace_telegram import clear_pending_alerts
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -79,6 +80,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             auto_reply_enabled=app_settings.auto_reply_enabled,
             auto_like_enabled=app_settings.auto_like_enabled,
             shorts_comments_enabled=app_settings.shorts_comments_enabled,
+            automation_enabled=app_settings.automation_enabled,
             comment_language=app_settings.comment_language,
             suggested_comment_count=app_settings.suggested_comment_count,
             custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -103,6 +105,7 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         auto_reply_enabled=app_settings.auto_reply_enabled,
         auto_like_enabled=app_settings.auto_like_enabled,
         shorts_comments_enabled=app_settings.shorts_comments_enabled,
+        automation_enabled=app_settings.automation_enabled,
         comment_language=app_settings.comment_language,
         suggested_comment_count=app_settings.suggested_comment_count,
         custom_generation_prompt=app_settings.custom_generation_prompt,
@@ -159,6 +162,10 @@ async def update_settings_state(
         app_settings.auto_like_enabled = payload.auto_like_enabled
     if payload.shorts_comments_enabled is not None:
         app_settings.shorts_comments_enabled = payload.shorts_comments_enabled
+    if payload.automation_enabled is not None:
+        app_settings.automation_enabled = payload.automation_enabled
+        if not payload.automation_enabled and workspace_id is not None:
+            await clear_pending_alerts(db, workspace_id)
     if payload.comment_language is not None:
         app_settings.comment_language = payload.comment_language
     if payload.suggested_comment_count is not None:
@@ -171,10 +178,11 @@ async def update_settings_state(
     if workspace_id is None and (
         payload.reply_check_interval_seconds is not None
         or payload.reply_polling_enabled is not None
+        or payload.automation_enabled is not None
     ):
         reschedule_reply_checker(
             app_settings.reply_check_interval_seconds,
-            enabled=app_settings.reply_polling_enabled,
+            enabled=app_settings.reply_polling_enabled and app_settings.automation_enabled,
         )
 
     return await _build_settings_response(db, workspace_id)

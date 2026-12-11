@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import SuperadminRead, SuperadminWrite
 from app.db import get_db
 from app.models import (
+    AppSettings,
     Channel,
     Comment,
     OAuthAccount,
@@ -38,6 +39,7 @@ from app.schemas import (
 )
 from app.security import hash_account_password
 from app.services.account_closure import close_account
+from app.services.app_settings import get_or_create_app_settings
 from app.services.limits import (
     count_active_accounts,
     get_effective_platform_limits,
@@ -52,6 +54,7 @@ from app.services.publishing import (
     counted_comment_at,
 )
 from app.services.subscriptions import monitored_channel
+from app.services.workspace_telegram import clear_pending_alerts
 from app.services.workspace_videos import global_generation_used_today
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -120,6 +123,7 @@ async def _load_admin_users(
     publish_counts: dict[int, int] = {}
     oauth_ws: set[int] = set()
     telegram_ws: set[int] = set()
+    automation_map: dict[int, bool] = {}
 
     if ws_ids:
         follow_counts = {
@@ -170,6 +174,17 @@ async def _load_admin_users(
                 )
             ).all()
         )
+        automation_map = {
+            ws_id: bool(enabled)
+            for ws_id, enabled in (
+                await db.execute(
+                    select(AppSettings.workspace_id, AppSettings.automation_enabled).where(
+                        AppSettings.workspace_id.in_(ws_ids)
+                    )
+                )
+            ).all()
+            if ws_id is not None
+        }
 
     items: list[AdminUserItem] = []
     for user, ws in rows:
@@ -206,6 +221,7 @@ async def _load_admin_users(
                 effective_daily_publish_limit=ws_limits.daily_publish_limit,
                 oauth_connected=ws_id in oauth_ws if ws_id is not None else False,
                 telegram_connected=ws_id in telegram_ws if ws_id is not None else False,
+                automation_enabled=automation_map.get(ws_id, True) if ws_id is not None else True,
             )
         )
     return items
@@ -413,7 +429,14 @@ async def update_workspace_limits(
         raise HTTPException(status_code=409, detail="Closed workspace cannot be modified")
 
     for field in payload.model_fields_set:
+        if field == "automation_enabled":
+            continue
         setattr(workspace, field, getattr(payload, field))
+    if payload.automation_enabled is not None:
+        app_settings = await get_or_create_app_settings(db, workspace_id)
+        app_settings.automation_enabled = payload.automation_enabled
+        if not payload.automation_enabled:
+            await clear_pending_alerts(db, workspace_id)
     await db.commit()
     return await _get_admin_user_item(db, workspace.owner_user_id)
 

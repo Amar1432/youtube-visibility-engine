@@ -618,6 +618,9 @@ class AppSettings(Base):
     shorts_comments_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    automation_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     comment_language: Mapped[str] = mapped_column(
         String(16), nullable=False, default="english", server_default="english"
     )

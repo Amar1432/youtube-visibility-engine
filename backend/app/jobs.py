@@ -33,6 +33,7 @@ from app.services.subscriptions import (
 )
 from app.services.workspace_telegram import deliver_telegram_alerts, prune_telegram_updates
 from app.services.workspace_videos import (
+    AUTOMATION_DISABLED_REASON,
     SHORTS_DISABLED_REASON,
     claim_workspace_video,
     eligible_follow,
@@ -216,14 +217,15 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 if shared or (
                     channel.is_active and meta.published_at >= channel.monitoring_started_at
                 ):
-                    if (
-                        not shared
-                        and meta.is_short
-                        and not (
-                            await get_or_create_app_settings(session, None)
-                        ).shorts_comments_enabled
-                    ):
-                        state, reason = "skipped", SHORTS_DISABLED_REASON
+                    if not shared:
+                        legacy_settings = await get_or_create_app_settings(session, None)
+                        if not legacy_settings.automation_enabled:
+                            state, reason = "skipped", AUTOMATION_DISABLED_REASON
+                        elif meta.is_short and not legacy_settings.shorts_comments_enabled:
+                            state, reason = "skipped", SHORTS_DISABLED_REASON
+                        else:
+                            state, reason = "eligible", None
+                            video.ready_at = datetime.now(UTC)
                     else:
                         state, reason = "eligible", None
                         video.ready_at = datetime.now(UTC)
@@ -239,6 +241,12 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                     eligible_follow(video),
                 )
             )
+            automation_disabled = exists(
+                select(AppSettings.id).where(
+                    AppSettings.workspace_id == WorkspaceVideo.workspace_id,
+                    AppSettings.automation_enabled.is_(False),
+                )
+            )
             if video.is_short:
                 shorts_disabled = exists(
                     select(AppSettings.id).where(
@@ -248,18 +256,26 @@ async def _fetch_upload(session: AsyncSession, video: Video, *, shared: bool) ->
                 )
                 owner_state = case(
                     (~eligible, "skipped"),
+                    (automation_disabled, "skipped"),
                     (shorts_disabled, "skipped"),
                     else_="eligible",
                 )
                 owner_reason = case(
                     (~eligible, "Source channel removed or started later"),
+                    (automation_disabled, AUTOMATION_DISABLED_REASON),
                     (shorts_disabled, SHORTS_DISABLED_REASON),
                     else_=None,
                 )
             else:
-                owner_state = case((eligible, "eligible"), else_="skipped")
+                owner_state = case(
+                    (~eligible, "skipped"),
+                    (automation_disabled, "skipped"),
+                    else_="eligible",
+                )
                 owner_reason = case(
-                    (eligible, None), else_="Source channel removed or started later"
+                    (~eligible, "Source channel removed or started later"),
+                    (automation_disabled, AUTOMATION_DISABLED_REASON),
+                    else_=None,
                 )
         else:
             owner_state, owner_reason = state, "Video metadata unavailable"

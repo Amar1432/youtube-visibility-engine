@@ -11,7 +11,15 @@ from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.db import async_session_factory
-from app.models import Comment, CommentReply, TelegramAlert, TelegramBinding, TelegramUpdate, Video
+from app.models import (
+    AppSettings,
+    Comment,
+    CommentReply,
+    TelegramAlert,
+    TelegramBinding,
+    TelegramUpdate,
+    Video,
+)
 from app.services.oauth import OAuthError, decrypt_token
 from app.services.telegram import TelegramError, telegram_api
 
@@ -25,11 +33,24 @@ def _allows_alert(binding: TelegramBinding, kind: str) -> bool:
     return binding.draft_alerts if kind == "drafts" else binding.reply_alerts
 
 
+async def is_workspace_automation_enabled(db: AsyncSession, workspace_id: int) -> bool:
+    enabled = await db.scalar(
+        select(AppSettings.automation_enabled).where(AppSettings.workspace_id == workspace_id)
+    )
+    return True if enabled is None else bool(enabled)
+
+
+async def clear_pending_alerts(db: AsyncSession, workspace_id: int) -> None:
+    await db.execute(delete(TelegramAlert).where(TelegramAlert.workspace_id == workspace_id))
+
+
 async def enqueue_alert(
     db: AsyncSession, workspace_id: int, kind: Literal["drafts", "reply"], target_id: int
 ) -> None:
     # Read a snapshot without locking the binding inside the draft/reply transaction.
     # Delivery verifies the current binding again under lock before sending.
+    if not await is_workspace_automation_enabled(db, workspace_id):
+        return
     binding = await db.get(TelegramBinding, workspace_id)
     if (
         binding is None
@@ -159,6 +180,7 @@ async def _deliver_alert(key: tuple[int, str, int]) -> None:
             or binding.chat_id != alert.chat_id
             or binding.chat_confirmed_at != alert.chat_confirmed_at
             or not _allows_alert(binding, alert.kind)
+            or not await is_workspace_automation_enabled(db, alert.workspace_id)
             or alert.expires_at <= now
         ):
             await db.delete(alert)

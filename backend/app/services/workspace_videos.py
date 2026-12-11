@@ -20,6 +20,7 @@ from app.services.limits import get_effective_platform_limits
 
 _KOLKATA = ZoneInfo("Asia/Kolkata")
 WORKSPACE_CLAIM_TIMEOUT = timedelta(minutes=3)
+AUTOMATION_DISABLED_REASON = "Draft generation and alerts paused in Settings"
 SHORTS_DISABLED_REASON = "Short video comments disabled in Settings"
 
 
@@ -92,29 +93,34 @@ def eligible_follow(video: Video):
 
 
 async def enqueue_workspace_videos(db: AsyncSession, video: Video) -> None:
+    automation_allowed = func.coalesce(AppSettings.automation_enabled, True)
     shorts_allowed = func.coalesce(AppSettings.shorts_comments_enabled, True)
-    state_expr = (
-        case((shorts_allowed, "eligible"), else_="skipped")
-        if video.is_short
-        else literal("eligible")
-    )
-    reason_expr = (
-        case((shorts_allowed, None), else_=SHORTS_DISABLED_REASON)
-        if video.is_short
-        else literal(None)
-    )
-    query = select(
-        WorkspaceFollow.workspace_id,
-        literal(video.id),
-        literal(video.channel_id),
-        literal(video.detected_at),
-        state_expr,
-        reason_expr,
-    ).where(eligible_follow(video))
     if video.is_short:
-        query = query.outerjoin(
-            AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id
+        state_expr = case(
+            (~automation_allowed, "skipped"),
+            (~shorts_allowed, "skipped"),
+            else_="eligible",
         )
+        reason_expr = case(
+            (~automation_allowed, AUTOMATION_DISABLED_REASON),
+            (~shorts_allowed, SHORTS_DISABLED_REASON),
+            else_=None,
+        )
+    else:
+        state_expr = case((automation_allowed, "eligible"), else_="skipped")
+        reason_expr = case((automation_allowed, None), else_=AUTOMATION_DISABLED_REASON)
+    query = (
+        select(
+            WorkspaceFollow.workspace_id,
+            literal(video.id),
+            literal(video.channel_id),
+            literal(video.detected_at),
+            state_expr,
+            reason_expr,
+        )
+        .outerjoin(AppSettings, AppSettings.workspace_id == WorkspaceFollow.workspace_id)
+        .where(eligible_follow(video))
+    )
     await db.execute(
         insert(WorkspaceVideo)
         .from_select(
@@ -141,6 +147,33 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     if await global_generation_used_today(db, now) >= platform.global_daily_generation_limit:
         return None
 
+    due_filter = (
+        (WorkspaceVideo.processing_state == "eligible")
+        & (WorkspaceVideo.next_retry_at.is_(None) | (WorkspaceVideo.next_retry_at <= now))
+    ) | (
+        (WorkspaceVideo.processing_state == "generating")
+        & (WorkspaceVideo.claimed_at <= now - WORKSPACE_CLAIM_TIMEOUT)
+    )
+    automation_disabled_work = exists(
+        select(literal(1))
+        .select_from(AppSettings)
+        .where(
+            AppSettings.workspace_id == WorkspaceVideo.workspace_id,
+            AppSettings.automation_enabled.is_(False),
+        )
+    )
+    await db.execute(
+        update(WorkspaceVideo)
+        .where(due_filter, automation_disabled_work)
+        .values(
+            processing_state="skipped",
+            status_reason=AUTOMATION_DISABLED_REASON,
+            ready_at=now,
+            claimed_at=None,
+            next_retry_at=None,
+        )
+    )
+
     shorts_disabled_work = exists(
         select(literal(1))
         .select_from(Video)
@@ -153,20 +186,7 @@ async def claim_workspace_video(db: AsyncSession) -> WorkspaceVideo | None:
     )
     await db.execute(
         update(WorkspaceVideo)
-        .where(
-            (
-                (WorkspaceVideo.processing_state == "eligible")
-                & (
-                    WorkspaceVideo.next_retry_at.is_(None)
-                    | (WorkspaceVideo.next_retry_at <= now)
-                )
-            )
-            | (
-                (WorkspaceVideo.processing_state == "generating")
-                & (WorkspaceVideo.claimed_at <= now - WORKSPACE_CLAIM_TIMEOUT)
-            ),
-            shorts_disabled_work,
-        )
+        .where(due_filter, shorts_disabled_work)
         .values(
             processing_state="skipped",
             status_reason=SHORTS_DISABLED_REASON,

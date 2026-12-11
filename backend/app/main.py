@@ -55,7 +55,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             await session.commit()
             reschedule_reply_checker(
                 app_settings.reply_check_interval_seconds,
-                enabled=app_settings.reply_polling_enabled,
+                enabled=app_settings.reply_polling_enabled and app_settings.automation_enabled,
             )
     try:
         yield

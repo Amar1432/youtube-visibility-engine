@@ -54,6 +54,7 @@ export interface AdminUserItem {
   effective_daily_publish_limit: number;
   oauth_connected: boolean;
   telegram_connected: boolean;
+  automation_enabled?: boolean;
 }
 
 export interface AdminUserCreatedResponse {
@@ -92,6 +93,7 @@ export interface PublishingSettings {
   auto_reply_enabled?: boolean;
   auto_like_enabled?: boolean;
   shorts_comments_enabled?: boolean;
+  automation_enabled?: boolean;
   comment_language: "english" | "hindi" | "hinglish";
   suggested_comment_count: number;
   custom_generation_prompt: string | null;

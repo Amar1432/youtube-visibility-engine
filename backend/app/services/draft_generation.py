@@ -46,6 +46,7 @@ from app.services.telegram import TelegramDraftItem, send_drafts_alert
 from app.services.transcript import fetch_video_transcript
 from app.services.workspace_telegram import enqueue_alert
 from app.services.workspace_videos import (
+    AUTOMATION_DISABLED_REASON,
     SHORTS_DISABLED_REASON,
     eligible_follow,
     lock_video_state,
@@ -317,13 +318,19 @@ async def generate_drafts_for_video(
         return
 
     app_settings = await get_or_create_app_settings(session, workspace_id)
-    if video.is_short and not app_settings.shorts_comments_enabled:
+    if not app_settings.automation_enabled or (
+        video.is_short and not app_settings.shorts_comments_enabled
+    ):
         if workspace_id is not None:
             work = await _lock_workspace_claim(session, video, workspace_id, claimed_at)
             if work is None:
                 return
         work.processing_state = "skipped"
-        work.status_reason = SHORTS_DISABLED_REASON
+        work.status_reason = (
+            AUTOMATION_DISABLED_REASON
+            if not app_settings.automation_enabled
+            else SHORTS_DISABLED_REASON
+        )
         work.last_error = None
         work.ready_at = now
         work.claimed_at = None

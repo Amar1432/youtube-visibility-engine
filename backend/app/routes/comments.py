@@ -681,6 +681,11 @@ async def regenerate_comment(
         await lock_global_generation_budget(db)
     comment, source = await _lock_regeneration_target(db, comment_id, workspace_id)
     app_settings = await get_or_create_app_settings(db, workspace_id)
+    if not app_settings.automation_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft generation and alerts are paused in Settings",
+        )
     if comment.video.is_short and not app_settings.shorts_comments_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

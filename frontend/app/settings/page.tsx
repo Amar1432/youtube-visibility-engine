@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Monitor, Moon, Palette, Play, RefreshCw, Sun, Trash2 } from "lucide-react";
+import { BellOff, BellRing, Monitor, Moon, Palette, Play, RefreshCw, Sun, Trash2 } from "lucide-react";
 import { applyColorScheme } from "@/components/app-shell";
 import { GoogleSignInCard } from "@/components/google-sign-in-card";
 import { AccountEmailForm } from "@/components/account-email-form";
@@ -112,6 +112,26 @@ export default function SettingsPage() {
     }
   }
 
+  async function toggleAutomation() {
+    if (!settings) return;
+    const current = settings.automation_enabled ?? true;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await apiFetch<PublishingSettings>("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          automation_enabled: !current,
+        }),
+      });
+      setSettings(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update alerts & drafts switch");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDisconnect() {
     setBusy(true);
     setError(null);
@@ -150,6 +170,13 @@ export default function SettingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {settings && (
+            <Badge tone={(settings.automation_enabled ?? true) ? "success" : "warning"}>
+              {(settings.automation_enabled ?? true)
+                ? "Alerts & Drafts: Active"
+                : "Alerts & Drafts: Paused"}
+            </Badge>
+          )}
           <Badge tone={settings?.connected ? "success" : "neutral"}>
             {loading
               ? "YouTube: Loading..."
@@ -171,6 +198,70 @@ export default function SettingsPage() {
       {error && (
         <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
+        </Card>
+      )}
+
+      {settings && (
+        <Card id="automation-master-switch" className="p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted">
+                {(settings.automation_enabled ?? true) ? (
+                  <BellRing className="h-3.5 w-3.5" />
+                ) : (
+                  <BellOff className="h-3.5 w-3.5" />
+                )}
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold">
+                    Alerts, Notifications &amp; Draft Generation
+                  </h2>
+                  <Badge tone={(settings.automation_enabled ?? true) ? "success" : "warning"}>
+                    <span
+                      className={cn(
+                        "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                        (settings.automation_enabled ?? true) ? "bg-emerald-500" : "bg-amber-500",
+                      )}
+                    />
+                    {(settings.automation_enabled ?? true) ? "Active" : "Paused"}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-muted">
+                  {(settings.automation_enabled ?? true)
+                    ? "Running normally. Turn off to stop all Telegram alerts, reply notifications, polling, auto-actions, and draft generation for your account."
+                    : "All alerts, Telegram notifications, background reply polling, auto-actions, and draft generation are paused for your account."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.automation_enabled ?? true}
+                aria-label="Toggle all alerts, notifications, and draft generation"
+                disabled={busy}
+                onClick={toggleAutomation}
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  (settings.automation_enabled ?? true)
+                    ? "bg-emerald-600"
+                    : "border-border bg-surface-muted",
+                )}
+              >
+                <span
+                  className={cn(
+                    "pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
+                    (settings.automation_enabled ?? true) ? "translate-x-4" : "translate-x-0.5",
+                  )}
+                />
+              </button>
+              <span className="text-xs font-medium">
+                {(settings.automation_enabled ?? true) ? "Enabled" : "Stopped"}
+              </span>
+            </div>
+          </div>
         </Card>
       )}
 

@@ -332,6 +332,12 @@ def _parse_ai_reply_candidates(
 
 
 async def _charge_generation_budget_if_needed(db: AsyncSession, workspace_id: int | None) -> None:
+    app_settings = await get_or_create_app_settings(db, workspace_id)
+    if not app_settings.automation_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draft generation and alerts are paused in Settings",
+        )
     if workspace_id is None:
         return
     await lock_global_generation_budget(db)

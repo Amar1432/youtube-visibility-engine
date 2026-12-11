@@ -236,6 +236,7 @@ class SettingsResponse(BaseModel):
     auto_reply_enabled: bool
     auto_like_enabled: bool
     shorts_comments_enabled: bool = True
+    automation_enabled: bool = True
     comment_language: str
     suggested_comment_count: int
     custom_generation_prompt: str | None
@@ -252,6 +253,7 @@ class SettingsUpdateRequest(BaseModel):
     auto_reply_enabled: bool | None = None
     auto_like_enabled: bool | None = None
     shorts_comments_enabled: bool | None = None
+    automation_enabled: bool | None = None
     comment_language: Literal["english", "hindi", "hinglish"] | None = None
     suggested_comment_count: int | None = Field(default=None, ge=1, le=5)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
@@ -396,6 +398,7 @@ class AdminUserItem(BaseModel):
     effective_daily_publish_limit: int
     oauth_connected: bool
     telegram_connected: bool
+    automation_enabled: bool = True
 
 
 class AdminUserCreateRequest(BaseModel):
@@ -470,6 +473,7 @@ class AdminWorkspaceLimitsUpdate(BaseModel):
     """Per-workspace limit overrides (null clears an override back to global default)."""
 
     transcript_enabled: bool | None = None
+    automation_enabled: bool | None = None
 
     follow_limit: int | None = Field(default=None, ge=1, le=10000)
     daily_generation_limit: int | None = Field(default=None, ge=1, le=100000)

@@ -187,6 +187,12 @@ export function AutomationSettingsCard({
           {savedMsg}
         </p>
       )}
+      {settings?.automation_enabled === false && (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Alerts, notifications, polling, and draft generation are currently stopped by your master
+          switch at the top of Settings. Re-enable it to resume automated runs.
+        </p>
+      )}
       {!settings?.publishing_enabled && (autoComment || autoLike) && (
         <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
           Auto-comment and auto-like only execute while a YouTube account is connected and
