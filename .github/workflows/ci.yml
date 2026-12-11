@@ -139,6 +139,10 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/ubuntu/youtube-visibility-engine' }}
+          SECONDARY_DEPLOY_HOST: ${{ secrets.SECONDARY_DEPLOY_HOST }}
+          SECONDARY_DEPLOY_USER: ${{ secrets.SECONDARY_DEPLOY_USER }}
+          SECONDARY_DEPLOY_KNOWN_HOSTS: ${{ vars.SECONDARY_DEPLOY_KNOWN_HOSTS }}
+          SECONDARY_DEPLOY_PATH: ${{ vars.SECONDARY_DEPLOY_PATH || '/home/devopsadmin/youtube-visibility-engine' }}
         run: |
           set -euo pipefail
           SSH_DIR=$(mktemp -d)
@@ -148,6 +152,9 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          if [ -n "$SECONDARY_DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SECONDARY_DEPLOY_KNOWN_HOSTS" >> "$KNOWN_HOSTS_FILE"
+          fi
           chmod 600 "$KNOWN_HOSTS_FILE"
 
           BACKEND_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-backend:${GITHUB_SHA}"
@@ -167,7 +174,9 @@ jobs:
           mv "$tmp_env" .env
           trap - EXIT
           docker compose stop backend
-          docker compose run --rm -T --no-deps --pull never backend uv run --no-sync alembic upgrade head
+          if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
+            docker compose run --rm -T --no-deps --pull never backend uv run --no-sync alembic upgrade head
+          fi
           docker compose up -d --no-deps --no-build --pull never backend nginx
           docker compose exec -T nginx nginx -s reload
           for i in $(seq 1 15); do
@@ -188,7 +197,16 @@ jobs:
           docker image prune -f >/dev/null || true
           EOF
 
-          scp -q "${SSH_OPTS[@]}" docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.yml"
-          scp -q "${SSH_OPTS[@]}" "$DEPLOY_SCRIPT" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/yve-deploy-${GITHUB_SHA}.sh"
-          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "REMOTE_SCRIPT=/tmp/yve-deploy-${GITHUB_SHA}.sh; trap 'rm -f \"\$REMOTE_SCRIPT\"' EXIT; DEPLOY_PATH=$(printf %q "$DEPLOY_PATH") BACKEND_IMAGE=$(printf %q "$BACKEND_IMAGE") FRONTEND_IMAGE=$(printf %q "$FRONTEND_IMAGE") bash \"\$REMOTE_SCRIPT\""
+          deploy_target() {
+            local host="$1" user="$2" path="$3" run_migrations="$4"
+            echo "Deploying to ${user}@${host}:${path} (migrations=${run_migrations})"
+            scp -q "${SSH_OPTS[@]}" docker-compose.yml "${user}@${host}:${path}/docker-compose.yml"
+            scp -q "${SSH_OPTS[@]}" "$DEPLOY_SCRIPT" "${user}@${host}:/tmp/yve-deploy-${GITHUB_SHA}.sh"
+            ssh "${SSH_OPTS[@]}" "${user}@${host}" \
+              "REMOTE_SCRIPT=/tmp/yve-deploy-${GITHUB_SHA}.sh; trap 'rm -f \"\$REMOTE_SCRIPT\"' EXIT; DEPLOY_PATH=$(printf %q "$path") BACKEND_IMAGE=$(printf %q "$BACKEND_IMAGE") FRONTEND_IMAGE=$(printf %q "$FRONTEND_IMAGE") RUN_MIGRATIONS=$(printf %q "$run_migrations") bash \"\$REMOTE_SCRIPT\""
+          }
+
+          deploy_target "$DEPLOY_HOST" "$DEPLOY_USER" "$DEPLOY_PATH" "true"
+          if [ -n "$SECONDARY_DEPLOY_HOST" ] && [ -n "$SECONDARY_DEPLOY_USER" ]; then
+            deploy_target "$SECONDARY_DEPLOY_HOST" "$SECONDARY_DEPLOY_USER" "$SECONDARY_DEPLOY_PATH" "false"
+          fi
