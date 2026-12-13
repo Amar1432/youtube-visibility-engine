@@ -24,6 +24,7 @@ from app.schemas import (
     SubscriptionResponse,
 )
 from app.services.limits import get_effective_platform_limits, get_workspace_limits
+from app.services.prompt_review import review_channel_prompt
 from app.services.publishing import lock_publish_scope
 from app.services.subscriptions import (
     has_followers,
@@ -166,6 +167,9 @@ def _parse_bulk_channels_csv(
 
 def _normalize_prompt(raw: str | None) -> str | None:
     cleaned = (raw or "").strip()
+    issues = review_channel_prompt(cleaned)
+    if issues:
+        raise HTTPException(status_code=422, detail=" ".join(issues))
     return cleaned or None
 
 
@@ -628,6 +632,12 @@ def _apply_channel_updates(target: WorkspaceFollow | Channel, payload: ChannelUp
         target.shorts_comments_enabled = payload.shorts_comments_enabled
     if "automation_enabled" in payload.model_fields_set:
         target.automation_enabled = payload.automation_enabled
+
+
+@router.post("/review-prompt")
+async def review_prompt(payload: ChannelUpdate, workspace_id: WorkspaceWrite) -> dict:
+    """Review a prompt without saving or sending it to a model."""
+    return {"issues": review_channel_prompt(payload.custom_generation_prompt)}
 
 
 @router.put("/{channel_id}", response_model=ChannelResponse)

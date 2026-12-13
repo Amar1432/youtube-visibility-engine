@@ -129,6 +129,9 @@ export default function ChannelsPage() {
   const [editName, setEditName] = useState("");
   const [editCategory, setEditCategory] = useState("");
   const [editCustomPrompt, setEditCustomPrompt] = useState("");
+  const editCustomPromptRef = useRef("");
+  const [promptReview, setPromptReview] = useState<string[] | null>(null);
+  const [reviewingPrompt, setReviewingPrompt] = useState(false);
   const [editAutoReply, setEditAutoReply] = useState<boolean | null>(null);
   const [editShortsComments, setEditShortsComments] = useState<boolean | null>(null);
   const [editAutomation, setEditAutomation] = useState<boolean | null>(null);
@@ -285,6 +288,23 @@ export default function ChannelsPage() {
       setError(err instanceof Error ? err.message : "Failed to update channel");
     } finally {
       setSavingEdit(false);
+    }
+  }
+
+  async function handleReviewPrompt() {
+    setReviewingPrompt(true);
+    setPromptReview(null);
+    const reviewed = editCustomPrompt;
+    try {
+      const result = await apiFetch<{ issues: string[] }>("/api/channels/review-prompt", {
+        method: "POST",
+        body: JSON.stringify({ custom_generation_prompt: reviewed.trim() || null }),
+      });
+      if (reviewed === editCustomPromptRef.current) setPromptReview(result.issues);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to review prompt");
+    } finally {
+      setReviewingPrompt(false);
     }
   }
 
@@ -796,6 +816,8 @@ export default function ChannelsPage() {
                             setEditName(ch.display_name);
                             setEditCategory(ch.category);
                             setEditCustomPrompt(ch.custom_generation_prompt ?? "");
+                            editCustomPromptRef.current = ch.custom_generation_prompt ?? "";
+                            setPromptReview(null);
                             setEditAutoReply(ch.auto_reply_enabled ?? null);
                             setEditShortsComments(ch.shorts_comments_enabled ?? null);
                             setEditAutomation(ch.automation_enabled ?? null);
@@ -892,7 +914,7 @@ export default function ChannelsPage() {
                                 {editCustomPrompt.trim() && (
                                   <button
                                     type="button"
-                                    onClick={() => setEditCustomPrompt("")}
+                                    onClick={() => { setEditCustomPrompt(""); editCustomPromptRef.current = ""; setPromptReview(null); }}
                                     className="cursor-pointer font-medium text-primary hover:underline"
                                   >
                                     Reset to global
@@ -906,9 +928,17 @@ export default function ChannelsPage() {
                               rows={3}
                               maxLength={20000}
                               value={editCustomPrompt}
-                              onChange={(e) => setEditCustomPrompt(e.target.value)}
+                              onChange={(e) => { setEditCustomPrompt(e.target.value); editCustomPromptRef.current = e.target.value; setPromptReview(null); }}
                               placeholder="Leave blank to inherit global prompt from Settings..."
                             />
+                            <Button type="button" variant="outline" size="sm" disabled={reviewingPrompt} onClick={handleReviewPrompt}>
+                              {reviewingPrompt ? "Reviewing..." : "Review prompt"}
+                            </Button>
+                            {promptReview && (
+                              <div role="status" className="text-xs text-muted">
+                                {promptReview.length ? promptReview.map((issue) => <p key={issue}>{issue}</p>) : <p>No common issues found. This basic check cannot guarantee safe or valid model output.</p>}
+                              </div>
+                            )}
                           </div>
                         </div>
 
