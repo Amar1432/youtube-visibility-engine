@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import WorkspaceRead, WorkspaceWrite
+from app.config import get_settings
 from app.db import get_db
 from app.models import Channel, Comment, Video, WorkspaceFollow, WorkspaceVideo
 from app.schemas import (
@@ -18,12 +19,26 @@ from app.schemas import (
     BulkChannelRowResult,
     BulkChannelUploadResponse,
     ChannelCreate,
+    ChannelPromptTest,
     ChannelResponse,
     ChannelUpdate,
     StatusResponse,
     SubscriptionResponse,
 )
-from app.services.limits import get_effective_platform_limits, get_workspace_limits
+from app.services.app_settings import get_or_create_app_settings
+from app.services.inbox import _charge_generation_budget_if_needed
+from app.services.limits import (
+    get_effective_platform_limits,
+    get_transcript_enabled,
+    get_workspace_limits,
+)
+from app.services.nebius import (
+    NebiusError,
+    NebiusOutputError,
+    generate_initial_drafts,
+    has_sufficient_metadata,
+)
+from app.services.prompt_preview import parse_video_link, preview_output
 from app.services.prompt_review import review_channel_prompt
 from app.services.publishing import lock_publish_scope
 from app.services.subscriptions import (
@@ -33,6 +48,7 @@ from app.services.subscriptions import (
     send_hub_request,
     stage_hub_request,
 )
+from app.services.transcript import fetch_video_transcript
 from app.services.workspace_telegram import (
     clear_pending_channel_alerts,
     is_workspace_automation_enabled,
@@ -43,6 +59,7 @@ from app.services.youtube import (
     YouTubeChannelNotFoundError,
     YouTubeTransientError,
     fetch_channel_info,
+    fetch_video_metadata,
 )
 
 router = APIRouter(prefix="/channels", tags=["channels"])
@@ -134,9 +151,7 @@ def _parse_bulk_channels_csv(
     parsed: list[tuple[int, ChannelCreate | None, str, str | None]] = []
     for row_num, cells in data_rows:
         raw_id = cells[id_col].strip() if id_col < len(cells) else ""
-        raw_name = (
-            cells[name_col].strip() if name_col is not None and name_col < len(cells) else ""
-        )
+        raw_name = cells[name_col].strip() if name_col is not None and name_col < len(cells) else ""
         raw_cat = cells[cat_col].strip() if cat_col is not None and cat_col < len(cells) else ""
         if not raw_id:
             parsed.append((row_num, None, "", "Missing youtube_channel_id value"))
@@ -638,6 +653,96 @@ def _apply_channel_updates(target: WorkspaceFollow | Channel, payload: ChannelUp
 async def review_prompt(payload: ChannelUpdate, workspace_id: WorkspaceWrite) -> dict:
     """Review a prompt without saving or sending it to a model."""
     return {"issues": review_channel_prompt(payload.custom_generation_prompt)}
+
+
+@router.post("/{channel_id}/test-prompt")
+async def test_channel_prompt(
+    channel_id: int,
+    payload: ChannelPromptTest,
+    workspace_id: WorkspaceWrite,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    """Generate an ephemeral preview; never save or publish its output."""
+    prompt = _normalize_prompt(payload.custom_generation_prompt)
+    video_id = parse_video_link(payload.video_url)
+    if workspace_id is not None:
+        row = (
+            await db.execute(_owned_follows(workspace_id).where(Channel.id == channel_id))
+        ).one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Channel not found")
+        channel, source = row
+    else:
+        channel = await db.scalar(
+            select(Channel).where(Channel.id == channel_id, Channel.is_active.is_(True))
+        )
+        if channel is None:
+            raise HTTPException(status_code=404, detail="Channel not found")
+        source = channel
+    channel_youtube_id, category = channel.youtube_channel_id, source.category or ""
+    try:
+        video = await fetch_video_metadata(video_id)
+    except YouTubeAPIError as exc:
+        raise HTTPException(
+            status_code=502, detail="Could not fetch video details from YouTube."
+        ) from exc
+    if video is None or video.privacy_status != "public":
+        raise HTTPException(status_code=404, detail="Public video not found.")
+    if video.youtube_channel_id != channel_youtube_id:
+        raise HTTPException(status_code=422, detail="The video must belong to this channel.")
+
+    app_settings = await get_or_create_app_settings(db, workspace_id)
+    language = app_settings.comment_language
+    count = max(1, min(5, app_settings.suggested_comment_count))
+    effective_prompt = prompt or app_settings.custom_generation_prompt
+    transcript_enabled = await get_transcript_enabled(db, workspace_id)
+    recent = list(
+        (
+            await db.execute(
+                select(Comment.text)
+                .where(Comment.workspace_id == workspace_id)
+                .order_by(Comment.created_at.desc(), Comment.id.desc())
+                .limit(get_settings().recent_comments_comparison_limit)
+            )
+        ).scalars()
+    )
+    await db.commit()
+    transcript = await fetch_video_transcript(video_id) if transcript_enabled else ""
+    if not has_sufficient_metadata(video.title, video.description) and not has_sufficient_metadata(
+        video.title, transcript
+    ):
+        return {
+            "video_title": video.title,
+            "comments": [],
+            "issues": ["Insufficient video context to generate comments."],
+        }
+    await _charge_generation_budget_if_needed(db, workspace_id)
+    try:
+        raw = await generate_initial_drafts(
+            video.title,
+            category,
+            video.description,
+            comment_language=language,
+            custom_prompt=effective_prompt,
+            max_suggestions=count,
+            transcript=transcript,
+        )
+    except NebiusOutputError:
+        return {
+            "video_title": video.title,
+            "comments": [],
+            "issues": [
+                "The model returned invalid JSON. Ask for a JSON object with context and comments."
+            ],
+        }
+    except NebiusError as exc:
+        raise HTTPException(
+            status_code=502, detail="Comment generation failed. Try again later."
+        ) from exc
+    return {
+        "video_title": video.title,
+        **preview_output(raw, f"{video.title}\n{video.description}", recent),
+    }
 
 
 @router.put("/{channel_id}", response_model=ChannelResponse)

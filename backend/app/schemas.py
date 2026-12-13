@@ -105,6 +105,11 @@ class ChannelUpdate(BaseModel):
     automation_enabled: bool | None = None
 
 
+class ChannelPromptTest(BaseModel):
+    video_url: str = Field(min_length=1, max_length=2048)
+    custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+
+
 class ChannelResponse(BaseModel):
     """Monitored channel with its WebSub subscription state."""
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   Check,
   Copy,
@@ -22,6 +23,22 @@ import {
 } from "@/lib/api";
 import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
+
+interface PromptTestResult {
+  video_title: string;
+  comments: { tone: string; text: string; score: number }[];
+  issues: string[];
+}
+
+function MarkdownPreview({ text }: { text: string }) {
+  return (
+    <div className="space-y-2 break-words text-sm leading-relaxed [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-semibold [&_li]:ml-5 [&_li]:list-disc [&_pre]:overflow-auto [&_pre]:rounded [&_pre]:bg-surface-muted [&_pre]:p-2">
+      <ReactMarkdown skipHtml components={{ a: ({ children }) => <span>{children}</span>, img: () => null }}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 function subTone(status: string | undefined) {
   if (status === "active") return "success" as const;
@@ -132,6 +149,11 @@ export default function ChannelsPage() {
   const editCustomPromptRef = useRef("");
   const [promptReview, setPromptReview] = useState<string[] | null>(null);
   const [reviewingPrompt, setReviewingPrompt] = useState(false);
+  const [videoLink, setVideoLink] = useState("");
+  const [promptTest, setPromptTest] = useState<PromptTestResult | null>(null);
+  const [testingPrompt, setTestingPrompt] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const testRevision = useRef(0);
   const [editAutoReply, setEditAutoReply] = useState<boolean | null>(null);
   const [editShortsComments, setEditShortsComments] = useState<boolean | null>(null);
   const [editAutomation, setEditAutomation] = useState<boolean | null>(null);
@@ -305,6 +327,30 @@ export default function ChannelsPage() {
       setError(err instanceof Error ? err.message : "Failed to review prompt");
     } finally {
       setReviewingPrompt(false);
+    }
+  }
+
+  function clearPromptTest() {
+    testRevision.current += 1;
+    setPromptTest(null);
+    setTestError(null);
+  }
+
+  async function handleTestPrompt(id: number) {
+    const revision = ++testRevision.current;
+    setTestingPrompt(true);
+    setPromptTest(null);
+    setTestError(null);
+    try {
+      const result = await apiFetch<PromptTestResult>(`/api/channels/${id}/test-prompt`, {
+        method: "POST",
+        body: JSON.stringify({ video_url: videoLink, custom_generation_prompt: editCustomPrompt.trim() || null }),
+      });
+      if (revision === testRevision.current) setPromptTest(result);
+    } catch (err) {
+      if (revision === testRevision.current) setTestError(err instanceof Error ? err.message : "Failed to test prompt");
+    } finally {
+      setTestingPrompt(false);
     }
   }
 
@@ -813,6 +859,8 @@ export default function ChannelsPage() {
                           size="sm"
                           onClick={() => {
                             setEditingId(ch.id);
+                            clearPromptTest();
+                            setVideoLink("");
                             setEditName(ch.display_name);
                             setEditCategory(ch.category);
                             setEditCustomPrompt(ch.custom_generation_prompt ?? "");
@@ -914,7 +962,7 @@ export default function ChannelsPage() {
                                 {editCustomPrompt.trim() && (
                                   <button
                                     type="button"
-                                    onClick={() => { setEditCustomPrompt(""); editCustomPromptRef.current = ""; setPromptReview(null); }}
+                                    onClick={() => { setEditCustomPrompt(""); editCustomPromptRef.current = ""; setPromptReview(null); clearPromptTest(); }}
                                     className="cursor-pointer font-medium text-primary hover:underline"
                                   >
                                     Reset to global
@@ -928,7 +976,7 @@ export default function ChannelsPage() {
                               rows={3}
                               maxLength={20000}
                               value={editCustomPrompt}
-                              onChange={(e) => { setEditCustomPrompt(e.target.value); editCustomPromptRef.current = e.target.value; setPromptReview(null); }}
+                              onChange={(e) => { setEditCustomPrompt(e.target.value); editCustomPromptRef.current = e.target.value; setPromptReview(null); clearPromptTest(); }}
                               placeholder="Leave blank to inherit global prompt from Settings..."
                             />
                             <Button type="button" variant="outline" size="sm" disabled={reviewingPrompt} onClick={handleReviewPrompt}>
@@ -939,6 +987,33 @@ export default function ChannelsPage() {
                                 {promptReview.length ? promptReview.map((issue) => <p key={issue}>{issue}</p>) : <p>No common issues found. This basic check cannot guarantee safe or valid model output.</p>}
                               </div>
                             )}
+                            {editCustomPrompt.trim() && (
+                              <details className="rounded-md border border-border p-3">
+                                <summary className="cursor-pointer text-xs font-medium">Preview prompt as Markdown</summary>
+                                <div className="mt-3"><MarkdownPreview text={editCustomPrompt} /></div>
+                              </details>
+                            )}
+                            <div className="space-y-2 rounded-md border border-border p-3">
+                              <Label htmlFor={`test-video-${ch.id}`}>Test with a video link</Label>
+                              <p className="text-xs text-muted">Use a public video from this channel. Each test uses your daily generation allowance and shows one initial batch without replacement attempts. It does not save or publish comments.</p>
+                              <Input id={`test-video-${ch.id}`} type="url" placeholder="https://www.youtube.com/watch?v=..." value={videoLink} onChange={(e) => { setVideoLink(e.target.value); clearPromptTest(); }} />
+                              <Button type="button" variant="outline" size="sm" disabled={testingPrompt || !videoLink.trim()} onClick={() => handleTestPrompt(ch.id)}>
+                                {testingPrompt ? "Generating..." : "Generate preview"}
+                              </Button>
+                              {testError && <p role="alert" className="text-xs text-red-600">{testError}</p>}
+                              {promptTest && (
+                                <div role="status" className="space-y-3">
+                                  <p className="text-xs font-medium">Preview for {promptTest.video_title}</p>
+                                  {promptTest.issues.map((issue, index) => <p className="text-xs text-amber-700" key={`${index}-${issue}`}>{issue}</p>)}
+                                  {promptTest.comments.map((comment) => (
+                                    <div className="space-y-1 rounded border border-border p-2" key={comment.tone}>
+                                      <p className="text-xs text-muted">{comment.tone} · AI estimate {comment.score}/100</p>
+                                      <MarkdownPreview text={comment.text} />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
 
