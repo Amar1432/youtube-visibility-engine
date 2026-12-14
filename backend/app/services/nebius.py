@@ -81,15 +81,34 @@ _LANGUAGE_INSTRUCTIONS = {
 }
 
 
+_CUSTOM_PROMPT_JSON_CONTRACT = (
+    "Output schema requirement: Return a single JSON object containing BOTH:\n"
+    '1. "context": {"topic": string, "content_style": string, "key_points": [string, ...]} '
+    "(non-empty topic/content_style and at least one key_point summarizing the video)\n"
+    '2. "comments": list of comment objects, each with:\n'
+    '   - "type": string tone label\n'
+    '   - "text": 15 to 30 words, conversational, grounded in the source material; no URLs, '
+    "hashtags, emoji spam, generic praise, promotions, or timestamps\n"
+    '   - "relevance": integer 0-100\n'
+    '   - "originality": integer 0-100\n'
+    '   - "engagement": integer 0-100\n'
+    '   - "naturalness": integer 0-100'
+)
+
+
 def build_directive_suffix(
     comment_language: str = "english",
     max_suggestions: int = 5,
     custom_tones: list[dict[str, str]] | None = None,
+    include_output_schema: bool = False,
 ) -> str:
-    """Build per-workspace language, tone, and suggestion-count directives."""
+    """Build per-workspace language, schema, tone, and suggestion-count directives."""
     lang_key = (comment_language or "english").strip().lower()
     lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
-    parts = [lang_note]
+    parts: list[str] = []
+    if include_output_schema:
+        parts.append(_CUSTOM_PROMPT_JSON_CONTRACT)
+    parts.append(lang_note)
 
     if custom_tones:
         tone_lines = "\n".join(
@@ -134,6 +153,7 @@ def build_system_prompt(
         comment_language,
         max_suggestions=max_suggestions,
         custom_tones=custom_tones,
+        include_output_schema=bool((custom_prompt or "").strip()),
     )
     return f"{base}\n\n{directives}"
 
@@ -277,6 +297,7 @@ async def generate_initial_drafts(
         comment_language,
         max_suggestions=max_suggestions,
         custom_tones=custom_tones,
+        include_output_schema=bool((custom_prompt or "").strip()),
     )
     messages = [
         {"role": "system", "content": system_prompt},
@@ -310,7 +331,11 @@ async def request_replacement_drafts(
     if transcript:
         metadata["transcript"] = transcript[:12000]
     system_prompt = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
-    directives = build_directive_suffix(comment_language, custom_tones=custom_tones)
+    directives = build_directive_suffix(
+        comment_language,
+        custom_tones=custom_tones,
+        include_output_schema=bool((custom_prompt or "").strip()),
+    )
     instructions = {
         "untrusted_metadata": metadata,
         "replace_tones": [

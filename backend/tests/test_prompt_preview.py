@@ -9,7 +9,8 @@ from sqlalchemy import func, select
 from app.db import async_session_factory
 from app.main import app
 from app.models import Comment, Workspace
-from app.services.nebius import NebiusOutputError
+from app.services.comment_checks import validate_context
+from app.services.nebius import NebiusOutputError, generate_initial_drafts
 from app.services.prompt_preview import parse_video_link, preview_output
 from app.services.youtube import YouTubeChannelInfo, YouTubeVideoMetadata
 from tests.test_channel_overrides import _draft_payload
@@ -47,6 +48,71 @@ def test_invalid_links(url):
 def test_invalid_output_explains_problem():
     assert "comments" in preview_output({}, "", [])["issues"][0]
     assert "context" in preview_output({"comments": [{}]}, "", [])["issues"][0]
+
+
+def test_custom_prompt_context_resilience():
+    # String or partial context returned by a custom prompt is normalized
+    str_ctx = validate_context("Worker retries and queue partitioning overview")
+    assert str_ctx is not None and str_ctx.key_points
+
+    partial_ctx = validate_context({"topic": "Worker retries", "key_points": "Backoff scheduling"})
+    assert partial_ctx is not None
+    assert partial_ctx.content_style == "Video"
+    assert partial_ctx.key_points == ["Backoff scheduling"]
+
+    assert validate_context({}) is None
+
+    # Valid comments still preview cleanly if a custom prompt model response omitted "context"
+    valid_text = (
+        "How does retry jitter interact with worker leases when jobs pile up during traffic spikes?"
+    )
+    res = preview_output(
+        {
+            "comments": [
+                {
+                    "tone": "sarcastic",
+                    "text": valid_text,
+                    "relevance": 88,
+                    "originality": 82,
+                    "engagement": 91,
+                    "naturalness": 89,
+                }
+            ]
+        },
+        "Worker retries",
+        [],
+        allow_custom_tones=True,
+    )
+    assert len(res["comments"]) == 1
+    assert res["comments"][0]["tone"] == "sarcastic"
+    assert any('omitted "context"' in issue for issue in res["issues"])
+
+
+@pytest.mark.asyncio
+async def test_custom_prompt_injects_required_json_schema(monkeypatch):
+    captured: list[list[dict[str, str]]] = []
+
+    async def fake_post(messages, client=None):
+        captured.append(messages)
+        return _draft_payload()
+
+    monkeypatch.setattr("app.services.nebius._post_chat_completion", fake_post)
+    await generate_initial_drafts(
+        "Worker retries",
+        "Tech",
+        "Retry backoff scheduling",
+        custom_prompt="Write witty developer comments.",
+        custom_tones=[{"name": "witty", "description": "sharp engineering joke"}],
+    )
+    assert len(captured) == 1
+    assert captured[0][0]["content"] == "Write witty developer comments."
+    user_msg = captured[0][1]["content"]
+    expected_ctx = (
+        '"context": {"topic": string, "content_style": string, "key_points": [string, ...]}'
+    )
+    assert expected_ctx in user_msg
+    assert '"comments": list of comment objects' in user_msg
+    assert '"witty"' in user_msg
 
 
 @pytest.mark.asyncio

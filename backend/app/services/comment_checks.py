@@ -238,27 +238,50 @@ def extract_questions(text: str) -> list[str]:
 
 
 def validate_context(raw_context: Any) -> ValidatedContext | None:
-    """Validate the PRD §5 context object (topic, content_style, key_points)."""
+    """Validate or coerce the PRD §5 context object (topic, content_style, key_points)."""
+    if isinstance(raw_context, str):
+        summary = " ".join(raw_context.split())
+        if not summary:
+            return None
+        return ValidatedContext(
+            topic=summary[:200],
+            content_style="Video",
+            key_points=[summary[:300]],
+        )
+
     if not isinstance(raw_context, dict):
         return None
-    topic = raw_context.get("topic")
-    content_style = raw_context.get("content_style")
-    key_points = raw_context.get("key_points")
+    raw_topic = (
+        raw_context.get("topic") or raw_context.get("summary") or raw_context.get("subject")
+    )
+    if not isinstance(raw_topic, str) or not raw_topic.strip():
+        return None
+    topic = " ".join(raw_topic.split())
 
-    if not isinstance(topic, str) or not topic.strip():
-        return None
-    if not isinstance(content_style, str) or not content_style.strip():
-        return None
-    if not isinstance(key_points, list):
-        return None
+    raw_style = (
+        raw_context.get("content_style")
+        or raw_context.get("style")
+        or raw_context.get("format")
+    )
+    content_style = (
+        " ".join(raw_style.split()) if isinstance(raw_style, str) and raw_style.strip() else "Video"
+    )
 
-    clean_points = [p.strip() for p in key_points if isinstance(p, str) and p.strip()]
+    raw_points = raw_context.get("key_points")
+    clean_points: list[str] = []
+    if isinstance(raw_points, list):
+        clean_points = [
+            " ".join(p.split()) for p in raw_points if isinstance(p, str) and p.strip()
+        ]
+    elif isinstance(raw_points, str) and raw_points.strip():
+        clean_points = [" ".join(raw_points.split())]
+
     if not clean_points:
-        return None
+        clean_points = [topic]
 
     return ValidatedContext(
-        topic=topic.strip(),
-        content_style=content_style.strip(),
+        topic=topic,
+        content_style=content_style,
         key_points=clean_points,
     )
 
@@ -345,6 +368,8 @@ def validate_candidate(
         return None, ["candidate is not an object"]
 
     raw_tone = raw_item.get("type")
+    if not isinstance(raw_tone, str) or not raw_tone.strip():
+        raw_tone = raw_item.get("tone")
     if not isinstance(raw_tone, str):
         return None, ["missing tone"]
     tone = normalize_tone_name(raw_tone)

@@ -51,8 +51,7 @@ def preview_output(
             "comments": [],
             "issues": ["The model returned no comments (insufficient context)."],
         }
-    if validate_context(raw.get("context")) is None:
-        return {"comments": [], "issues": ['Invalid output: "context" is missing or malformed.']}
+    validated_context = validate_context(raw.get("context"))
     accepted, failed = _validate_batch(
         comments,
         recent_texts,
@@ -60,10 +59,18 @@ def preview_output(
         allowed_tones=allowed_tones,
         allow_custom_tones=allow_custom_tones,
     )
+    if validated_context is None and not accepted:
+        return {"comments": [], "issues": ['Invalid output: "context" is missing or malformed.']}
+    issues = [f"{tone}: {', '.join(reasons)}" for tone, reasons in failed]
+    if validated_context is None:
+        issues.insert(
+            0,
+            'Note: model omitted "context" in its JSON output; preview comments are shown.',
+        )
     return {
         "comments": [
             {"tone": draft.tone, "text": draft.text, "score": draft.rank_score}
             for draft in sorted(accepted, key=lambda item: item.rank_score, reverse=True)
         ],
-        "issues": [f"{tone}: {', '.join(reasons)}" for tone, reasons in failed],
+        "issues": issues,
     }

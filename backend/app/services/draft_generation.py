@@ -20,6 +20,7 @@ from app.models import (
 from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import (
     VALID_TONES,
+    ValidatedContext,
     ValidatedDraft,
     is_valid_tone_name,
     normalize_tone_name,
@@ -213,7 +214,12 @@ def _validate_batch(
     comparison_texts = list(recent_texts)
 
     for item in raw_comments:
-        raw_tone = item.get("type") if isinstance(item, dict) else None
+        raw_type = item.get("type") if isinstance(item, dict) else None
+        raw_tone = (
+            raw_type
+            if isinstance(raw_type, str) and raw_type.strip()
+            else (item.get("tone") if isinstance(item, dict) else None)
+        )
         tone = normalize_tone_name(raw_tone) if isinstance(raw_tone, str) else "unknown"
         if allowed_tones is not None and tone not in allowed_tones:
             continue
@@ -462,14 +468,6 @@ async def generate_drafts_for_video(
         await session.commit()
         return
 
-    if validated_context is None:
-        work.processing_state = "failed"
-        work.status_reason = "Malformed model output: invalid context"
-        work.last_error = work.status_reason
-        work.claimed_at = None
-        await session.commit()
-        return
-
     accepted, failed = _validate_batch(
         raw_comments,
         recent_texts=recent_texts,
@@ -477,6 +475,21 @@ async def generate_drafts_for_video(
         allowed_tones=allowed_tones,
         allow_custom_tones=allow_custom_tones,
     )
+    if validated_context is None:
+        if eff.custom_generation_prompt and accepted:
+            fallback_topic = (title.strip() or "Video")[:200]
+            validated_context = ValidatedContext(
+                topic=fallback_topic,
+                content_style=(category.strip() or "Video")[:100],
+                key_points=[fallback_topic[:300]],
+            )
+        else:
+            work.processing_state = "failed"
+            work.status_reason = "Malformed model output: invalid context"
+            work.last_error = work.status_reason
+            work.claimed_at = None
+            await session.commit()
+            return
 
     # Batch invalid candidates into at most one replacement request only when fewer than
     # min(3, effective_target) valid drafts passed, avoiding a second round-trip for minor gaps.
