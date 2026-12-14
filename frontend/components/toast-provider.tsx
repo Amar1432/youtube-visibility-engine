@@ -20,6 +20,13 @@ export interface ToastItem {
   title?: string;
   message: string;
   durationMs: number | null;
+  version?: number;
+}
+
+const DEFAULT_TOAST_DURATION_MS = 5000;
+
+interface InternalToastItem extends ToastItem {
+  version: number;
 }
 
 export interface TrackOptions<T> {
@@ -56,9 +63,9 @@ function announceText(text: string, setAnnouncement: (msg: string) => void) {
 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [toasts, setToasts] = useState<InternalToastItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
-  const timersRef = useRef<Map<string, number>>(new Map());
+  const timersRef = useRef<Map<string, { handle: number; version: number }>>(new Map());
   const pausedIdsRef = useRef<Set<string>>(new Set());
   const closeRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const counterRef = useRef(0);
@@ -66,7 +73,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const clearTimer = useCallback((id: string) => {
     const existing = timersRef.current.get(id);
     if (existing !== undefined) {
-      window.clearTimeout(existing);
+      window.clearTimeout(existing.handle);
       timersRef.current.delete(id);
     }
   }, []);
@@ -81,21 +88,38 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 
   const scheduleDismiss = useCallback(
-    (id: string, durationMs: number | null) => {
+    (id: string, durationMs: number | null, version: number) => {
       clearTimer(id);
       if (durationMs === null || pausedIdsRef.current.has(id)) return;
       const handle = window.setTimeout(() => {
         dismiss(id);
       }, durationMs);
-      timersRef.current.set(id, handle);
+      timersRef.current.set(id, { handle, version });
     },
     [clearTimer, dismiss],
   );
 
   useEffect(() => {
+    const activeIds = new Set(toasts.map((t) => t.id));
+    for (const [id, entry] of timersRef.current.entries()) {
+      const current = toasts.find((t) => t.id === id);
+      if (!activeIds.has(id) || !current || current.version !== entry.version || current.durationMs === null) {
+        clearTimer(id);
+      }
+    }
+    for (const item of toasts) {
+      if (item.durationMs === null || pausedIdsRef.current.has(item.id)) continue;
+      const existing = timersRef.current.get(item.id);
+      if (!existing || existing.version !== item.version) {
+        scheduleDismiss(item.id, item.durationMs, item.version);
+      }
+    }
+  }, [toasts, clearTimer, scheduleDismiss]);
+
+  useEffect(() => {
     const timers = timersRef.current;
     return () => {
-      timers.forEach((handle) => window.clearTimeout(handle));
+      timers.forEach((entry) => window.clearTimeout(entry.handle));
       timers.clear();
     };
   }, []);
@@ -108,52 +132,42 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           ? durationOverride
           : kind === "loading"
             ? null
-            : kind === "error"
-              ? 8000
-              : 4500;
-      const item: ToastItem = { id, kind, title, message, durationMs };
+            : DEFAULT_TOAST_DURATION_MS;
+      const item: InternalToastItem = { id, kind, title, message, durationMs, version: 1 };
       setToasts((prev) => [...prev.slice(-4), item]);
       if (kind !== "loading") {
         announceText(title ? `${title}: ${message}` : message, setAnnouncement);
       }
-      scheduleDismiss(id, durationMs);
       return id;
     },
-    [scheduleDismiss],
+    [],
   );
 
-  const update = useCallback(
-    (id: string, patch: Partial<Omit<ToastItem, "id">>) => {
-      let nextDuration: number | null | undefined = patch.durationMs;
-      setToasts((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const nextKind = patch.kind ?? item.kind;
-          if (nextDuration === undefined) {
-            nextDuration =
-              nextKind === "loading" ? null : nextKind === "error" ? 8000 : 4500;
-          }
-          const updated: ToastItem = {
-            ...item,
-            ...patch,
-            kind: nextKind,
-            durationMs: nextDuration,
-          };
-          if (nextKind !== "loading") {
-            announceText(
-              updated.title ? `${updated.title}: ${updated.message}` : updated.message,
-              setAnnouncement,
-            );
-          }
-          return updated;
-        }),
-      );
-      if (nextDuration !== undefined) {
-        scheduleDismiss(id, nextDuration);
-      }
-    },
-    [scheduleDismiss],
-  );
+  const update = useCallback((id: string, patch: Partial<Omit<ToastItem, "id">>) => {
+    setToasts((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextKind = patch.kind ?? item.kind;
+        const nextDuration =
+          patch.durationMs !== undefined
+            ? patch.durationMs
+            : nextKind === "loading"
+              ? null
+              : DEFAULT_TOAST_DURATION_MS;
+        return {
+          ...item,
+          ...patch,
+          kind: nextKind,
+          durationMs: nextDuration,
+          version: item.version + 1,
+        };
+      }),
+    );
+    const nextKind = patch.kind;
+    if (nextKind && nextKind !== "loading" && patch.message) {
+      announceText(patch.title ? `${patch.title}: ${patch.message}` : patch.message, setAnnouncement);
+    }
+  }, []);
 
   const success = useCallback(
     (message: string, title?: string) => addToast("success", message, title),
@@ -253,7 +267,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             }}
             onMouseLeave={() => {
               pausedIdsRef.current.delete(item.id);
-              scheduleDismiss(item.id, item.durationMs);
+              scheduleDismiss(item.id, item.durationMs, item.version);
             }}
             onFocus={() => {
               pausedIdsRef.current.add(item.id);
@@ -262,7 +276,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                 pausedIdsRef.current.delete(item.id);
-                scheduleDismiss(item.id, item.durationMs);
+                scheduleDismiss(item.id, item.durationMs, item.version);
               }
             }}
             className={cn(

@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     youtube_api_key: str = ""
     youtube_api_base_url: str = "https://www.googleapis.com/youtube/v3"
 
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_reasoning_effort: str = "low"
+
     nebius_api_key: str = ""
     nebius_base_url: str = "https://api.tokenfactory.nebius.com/v1"
     nebius_model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1017"

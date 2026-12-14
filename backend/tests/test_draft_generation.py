@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 
@@ -15,7 +17,10 @@ from app.services.comment_checks import (
 from app.services.draft_generation import generate_drafts_for_video
 from app.services.nebius import (
     DEFAULT_SYSTEM_PROMPT,
+    NebiusError,
     NebiusOutputError,
+    NebiusTransientError,
+    _post_chat_completion,
     build_untrusted_metadata_payload,
     clean_video_description,
     generate_initial_drafts,
@@ -665,3 +670,93 @@ async def test_prefix_cache_message_order_preflight_skip_and_replacement_thresho
         assert row.processing_state == "ready"
         assert row.replacement_used is False
     mock_repl_skip.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_gemini_primary_and_nebius_fallback_on_quota_exhaustion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    fake_settings = SimpleNamespace(
+        gemini_api_key="test-gemini-key",
+        gemini_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        gemini_model="gemini-3.1-flash-lite",
+        nebius_api_key="test-nebius-key",
+        nebius_base_url="https://api.tokenfactory.nebius.com/v1",
+        nebius_model="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    )
+    monkeypatch.setattr("app.services.nebius.get_settings", lambda: fake_settings)
+
+    def _ok_body(source: str) -> dict:
+        return {
+            "choices": [{"message": {"content": f'{{"source": "{source}", "comments": []}}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+
+    # 1. Gemini succeeds -> only Gemini is called, Nebius is not touched.
+    gemini_payloads: list[dict] = []
+
+    async def handler_gemini_ok(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers.get("authorization", "")))
+        import json as _json
+
+        gemini_payloads.append(_json.loads(request.content))
+        return httpx.Response(200, json=_ok_body("gemini"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_gemini_ok)) as hc:
+        out = await _post_chat_completion([{"role": "user", "content": "hi"}], client=hc)
+    assert out["source"] == "gemini"
+    assert len(calls) == 1
+    assert calls[0][0].startswith("https://generativelanguage.googleapis.com/v1beta/openai/")
+    assert calls[0][1] == "Bearer test-gemini-key"
+    assert gemini_payloads[0]["reasoning_effort"] == "low"
+
+    # 2. Gemini returns 429 RESOURCE_EXHAUSTED -> automatically falls back to Nebius.
+    calls.clear()
+
+    async def handler_gemini_429(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers.get("authorization", "")))
+        if "generativelanguage.googleapis.com" in str(request.url):
+            return httpx.Response(
+                429,
+                json={"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota"}},
+            )
+        return httpx.Response(200, json=_ok_body("nebius"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_gemini_429)) as hc:
+        out = await _post_chat_completion([{"role": "user", "content": "hi"}], client=hc)
+    assert out["source"] == "nebius"
+    assert len(calls) == 2
+    assert "generativelanguage.googleapis.com" in calls[0][0]
+    assert "tokenfactory.nebius.com" in calls[1][0]
+    assert calls[1][1] == "Bearer test-nebius-key"
+
+    # 3. Gemini 403 quota error also falls back, whereas 500 does NOT silently use Nebius.
+    calls.clear()
+
+    async def handler_gemini_500(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers.get("authorization", "")))
+        return httpx.Response(500, text="upstream glitch")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_gemini_500)) as hc:
+        with pytest.raises(NebiusTransientError):
+            await _post_chat_completion([{"role": "user", "content": "hi"}], client=hc)
+    assert len(calls) == 1
+
+    # 4. Gemini 401 bad key raises NebiusError without falling back to Nebius.
+    calls.clear()
+
+    async def handler_gemini_401(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers.get("authorization", "")))
+        return httpx.Response(401, text="invalid api key")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_gemini_401)) as hc:
+        with pytest.raises(NebiusError):
+            await _post_chat_completion([{"role": "user", "content": "hi"}], client=hc)
+    assert len(calls) == 1
+
+    # 5. Gemini exhausted with no Nebius key raises NebiusTransientError so worker retries.
+    fake_settings.nebius_api_key = ""
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_gemini_429)) as hc:
+        with pytest.raises(NebiusTransientError):
+            await _post_chat_completion([{"role": "user", "content": "hi"}], client=hc)

@@ -46,7 +46,7 @@ createdb youtube_visibility_engine_test
 cp .env.example .env
 ```
 
-Edit `.env` for local development (`PUBLIC_BASE_URL=http://localhost:8000`, `DATABASE_URL=postgresql+psycopg://amarjeet@localhost:5432/youtube_visibility_engine`, a random `JWT_SECRET`, `ADMIN_PASSWORD`, `YOUTUBE_API_KEY`, `NEBIUS_API_KEY`).
+Edit `.env` for local development (`PUBLIC_BASE_URL=http://localhost:8000`, `DATABASE_URL=postgresql+psycopg://amarjeet@localhost:5432/youtube_visibility_engine`, a random `JWT_SECRET`, `ADMIN_PASSWORD`, `YOUTUBE_API_KEY`, `GEMINI_API_KEY` (primary), and `NEBIUS_API_KEY` (fallback when Gemini tokens are exhausted)).
 
 Generate a `TOKEN_ENCRYPTION_KEY` for optional YouTube OAuth publishing:
 
