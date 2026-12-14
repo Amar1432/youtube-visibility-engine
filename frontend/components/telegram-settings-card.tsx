@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Send } from "lucide-react";
 import { Badge, Button, Card, Input, Label } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { apiFetch, type TelegramSettings } from "@/lib/api";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
@@ -27,6 +28,7 @@ export function TelegramSettingsCard({
 }: {
   onStatusChange?: (status: TelegramSettings["status"]) => void;
 }) {
+  const toast = useToast();
   const [settings, setSettings] = useState<TelegramSettings | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,12 +53,24 @@ export function TelegramSettingsCard({
     onStatusChange?.(next.status);
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run(
+    action: () => Promise<void>,
+    messages?: { pending: string; success: string },
+  ) {
     setBusy(true);
     setError("");
     setFeedback("");
     try {
-      await action();
+      if (messages) {
+        await toast.track(action(), {
+          pending: messages.pending,
+          success: messages.success,
+          error: (err) =>
+            err instanceof Error ? err.message : "Telegram settings could not be updated.",
+        });
+      } else {
+        await action();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Telegram settings could not be updated.");
     } finally {
@@ -75,64 +89,82 @@ export function TelegramSettingsCard({
     const form = event.currentTarget;
     const token = new FormData(form).get("bot-token");
     form.reset();
-    void run(async () => {
-      const result = await apiFetch<TelegramSettings>(endpoint, {
-        method: "PUT",
-        body: JSON.stringify({ token }),
-      });
-      setPairing(null);
-      applySettings(result);
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<TelegramSettings>(endpoint, {
+          method: "PUT",
+          body: JSON.stringify({ token }),
+        });
+        setPairing(null);
+        applySettings(result);
+      },
+      { pending: "Connecting Telegram bot...", success: "Telegram bot connected." },
+    );
   }
 
   function startPairing() {
-    void run(async () => {
-      const result = await apiFetch<Pairing>(endpoint + "/pairing", { method: "POST" });
-      setPairing(result);
-      await refresh();
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<Pairing>(endpoint + "/pairing", { method: "POST" });
+        setPairing(result);
+        await refresh();
+      },
+      { pending: "Generating pairing code...", success: "Pairing code ready." },
+    );
   }
 
   function confirmChat() {
-    void run(async () => {
-      const result = await apiFetch<TelegramSettings>(endpoint + "/pairing/confirm", {
-        method: "POST",
-        body: JSON.stringify({ pairing_id: settings?.pairing_id }),
-      });
-      applySettings(result);
-      setPairing(null);
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<TelegramSettings>(endpoint + "/pairing/confirm", {
+          method: "POST",
+          body: JSON.stringify({ pairing_id: settings?.pairing_id }),
+        });
+        applySettings(result);
+        setPairing(null);
+      },
+      { pending: "Confirming Telegram chat...", success: "Telegram chat confirmed." },
+    );
   }
 
   function savePreferences(key: "draft_alerts" | "reply_alerts", checked: boolean) {
     if (!settings) return;
-    void run(async () => {
-      const result = await apiFetch<TelegramSettings>(endpoint, {
-        method: "PATCH",
-        body: JSON.stringify({
-          draft_alerts: settings.draft_alerts,
-          reply_alerts: settings.reply_alerts,
-          [key]: checked,
-        }),
-      });
-      applySettings(result);
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<TelegramSettings>(endpoint, {
+          method: "PATCH",
+          body: JSON.stringify({
+            draft_alerts: settings.draft_alerts,
+            reply_alerts: settings.reply_alerts,
+            [key]: checked,
+          }),
+        });
+        applySettings(result);
+      },
+      { pending: "Updating alert preferences...", success: "Telegram alert preferences saved." },
+    );
   }
 
   function testAlert() {
-    void run(async () => {
-      const result = await apiFetch<TelegramSettings>(endpoint + "/test", { method: "POST" });
-      applySettings(result);
-      if (!result.last_error) setFeedback("Test alert sent.");
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<TelegramSettings>(endpoint + "/test", { method: "POST" });
+        applySettings(result);
+        if (!result.last_error) setFeedback("Test alert sent.");
+      },
+      { pending: "Sending test alert...", success: "Test alert request finished." },
+    );
   }
 
   function disconnect() {
-    void run(async () => {
-      const result = await apiFetch<TelegramSettings>(endpoint, { method: "DELETE" });
-      setPairing(null);
-      applySettings(result);
-    });
+    void run(
+      async () => {
+        const result = await apiFetch<TelegramSettings>(endpoint, { method: "DELETE" });
+        setPairing(null);
+        applySettings(result);
+      },
+      { pending: "Disconnecting Telegram bot...", success: "Telegram bot disconnected." },
+    );
   }
 
   return (
@@ -207,7 +239,7 @@ export function TelegramSettingsCard({
               )}
             </div>
             {settings.status === "connected" && (
-              <Button variant="outline" size="sm" onClick={testAlert} disabled={busy}>
+              <Button variant="outline" size="sm" onClick={testAlert} loading={busy}>
                 Send test alert
               </Button>
             )}
@@ -230,7 +262,7 @@ export function TelegramSettingsCard({
               <p className="text-xs text-foreground">
                 Confirm {settings.chat_label} (chat {settings.chat_id}) to allow alerts.
               </p>
-              <Button size="sm" onClick={confirmChat} disabled={busy}>
+              <Button size="sm" onClick={confirmChat} loading={busy}>
                 Confirm private chat
               </Button>
             </div>
@@ -280,8 +312,8 @@ export function TelegramSettingsCard({
               required
               disabled={busy}
             />
-            <Button type="submit" variant="outline" className="shrink-0" disabled={busy}>
-              <Send className="h-3.5 w-3.5" />
+            <Button type="submit" variant="outline" className="shrink-0" loading={busy}>
+              {!busy && <Send className="h-3.5 w-3.5" />}
               {settings.bot_username ? "Replace token" : "Connect bot"}
             </Button>
           </div>
@@ -313,14 +345,14 @@ export function TelegramSettingsCard({
               Check for chat
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={startPairing} disabled={busy}>
+          <Button variant="outline" size="sm" onClick={startPairing} loading={busy}>
             {settings.status === "connected"
               ? "Change private chat"
               : settings.status === "unpaired"
                 ? "Generate pairing code"
                 : "Generate new code"}
           </Button>
-          <Button variant="danger" size="sm" onClick={disconnect} disabled={busy}>
+          <Button variant="danger" size="sm" onClick={disconnect} loading={busy}>
             Disconnect bot
           </Button>
         </div>

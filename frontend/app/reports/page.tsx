@@ -23,6 +23,7 @@ import {
   PublishingSettings,
 } from "@/lib/api";
 import { CommentReplyThread } from "@/components/comment-reply-thread";
+import { useToast } from "@/components/toast-provider";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
@@ -185,6 +186,7 @@ function buildAuditSummaryLabel(items: CommentReportItem[]): string {
 }
 
 export default function ReportsPage() {
+  const toast = useToast();
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelId, setChannelId] = useState<string>("");
   const [stateFilter, setStateFilter] = useState<string>("");
@@ -249,9 +251,17 @@ export default function ReportsPage() {
     setCheckingReplies(true);
     setReplyCheckMsg(null);
     try {
-      const res = await apiFetch<{ checked_comments: number; new_replies: number }>(
-        "/api/comments/check-replies",
-        { method: "POST" },
+      const res = await toast.track(
+        apiFetch<{ checked_comments: number; new_replies: number }>(
+          "/api/comments/check-replies",
+          { method: "POST" },
+        ),
+        {
+          pending: "Checking for YouTube replies...",
+          success: (r) =>
+            `Checked ${r.checked_comments} posted comment(s); found ${r.new_replies} new repl${r.new_replies === 1 ? "y" : "ies"}.`,
+          error: (err) => (err instanceof Error ? err.message : "Failed to check replies"),
+        },
       );
       setReplyCheckMsg(
         `Checked ${res.checked_comments} posted comment(s); found ${res.new_replies} new repl${res.new_replies === 1 ? "y" : "ies"}.`,

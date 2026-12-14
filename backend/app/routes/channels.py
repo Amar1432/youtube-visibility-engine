@@ -22,10 +22,17 @@ from app.schemas import (
     ChannelPromptTest,
     ChannelResponse,
     ChannelUpdate,
+    CustomToneItem,
+    PromptAutoFixRequest,
+    PromptAutoFixResponse,
+    PromptIssueResponse,
+    PromptReviewRequest,
+    PromptReviewResponse,
     StatusResponse,
     SubscriptionResponse,
 )
 from app.services.app_settings import get_or_create_app_settings
+from app.services.comment_checks import normalize_custom_tones, resolve_tone_validation
 from app.services.inbox import _charge_generation_budget_if_needed
 from app.services.limits import (
     get_effective_platform_limits,
@@ -39,7 +46,11 @@ from app.services.nebius import (
     has_sufficient_metadata,
 )
 from app.services.prompt_preview import parse_video_link, preview_output
-from app.services.prompt_review import review_channel_prompt
+from app.services.prompt_review import (
+    apply_prompt_fix,
+    review_channel_prompt,
+    review_channel_prompt_detailed,
+)
 from app.services.publishing import lock_publish_scope
 from app.services.subscriptions import (
     has_followers,
@@ -188,6 +199,13 @@ def _normalize_prompt(raw: str | None) -> str | None:
     return cleaned or None
 
 
+def _normalize_tones(raw_tones: list[CustomToneItem] | None) -> list[dict[str, str]] | None:
+    try:
+        return normalize_custom_tones(raw_tones)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _to_channel_response(
     channel: Channel,
     follow: WorkspaceFollow | None = None,
@@ -222,6 +240,11 @@ def _to_channel_response(
         monitoring_started_at=preferences.monitoring_started_at,
         is_active=preferences.is_active,
         custom_generation_prompt=preferences.custom_generation_prompt,
+        custom_tones=(
+            [CustomToneItem(**t) for t in preferences.custom_tones]
+            if preferences.custom_tones
+            else None
+        ),
         auto_reply_enabled=preferences.auto_reply_enabled,
         shorts_comments_enabled=preferences.shorts_comments_enabled,
         automation_enabled=preferences.automation_enabled,
@@ -509,6 +532,7 @@ async def create_channel(
     channel.monitoring_started_at = monitoring_start
     channel.is_active = True
     channel.custom_generation_prompt = _normalize_prompt(payload.custom_generation_prompt)
+    channel.custom_tones = _normalize_tones(payload.custom_tones)
     channel.auto_reply_enabled = payload.auto_reply_enabled
     channel.shorts_comments_enabled = payload.shorts_comments_enabled
     channel.automation_enabled = payload.automation_enabled
@@ -579,6 +603,7 @@ async def _create_follow(
         "monitoring_started_at": datetime.now(UTC),
         "is_active": True,
         "custom_generation_prompt": _normalize_prompt(payload.custom_generation_prompt),
+        "custom_tones": _normalize_tones(payload.custom_tones),
         "auto_reply_enabled": payload.auto_reply_enabled,
         "shorts_comments_enabled": payload.shorts_comments_enabled,
         "automation_enabled": payload.automation_enabled,
@@ -641,6 +666,8 @@ def _apply_channel_updates(target: WorkspaceFollow | Channel, payload: ChannelUp
         target.category = payload.category.strip()
     if "custom_generation_prompt" in payload.model_fields_set:
         target.custom_generation_prompt = _normalize_prompt(payload.custom_generation_prompt)
+    if "custom_tones" in payload.model_fields_set:
+        target.custom_tones = _normalize_tones(payload.custom_tones)
     if "auto_reply_enabled" in payload.model_fields_set:
         target.auto_reply_enabled = payload.auto_reply_enabled
     if "shorts_comments_enabled" in payload.model_fields_set:
@@ -649,10 +676,43 @@ def _apply_channel_updates(target: WorkspaceFollow | Channel, payload: ChannelUp
         target.automation_enabled = payload.automation_enabled
 
 
-@router.post("/review-prompt")
-async def review_prompt(payload: ChannelUpdate, workspace_id: WorkspaceWrite) -> dict:
+@router.post("/review-prompt", response_model=PromptReviewResponse)
+async def review_prompt(
+    payload: PromptReviewRequest, workspace_id: WorkspaceWrite
+) -> PromptReviewResponse:
     """Review a prompt without saving or sending it to a model."""
-    return {"issues": review_channel_prompt(payload.custom_generation_prompt)}
+    tones = _normalize_tones(payload.custom_tones) if payload.custom_tones else None
+    result = review_channel_prompt_detailed(payload.custom_generation_prompt, custom_tones=tones)
+    return PromptReviewResponse(
+        can_save=result.can_save,
+        summary=result.summary,
+        issues=result.blocking_messages,
+        items=[PromptIssueResponse(**item.to_dict()) for item in result.issues],
+    )
+
+
+@router.post("/autofix-prompt", response_model=PromptAutoFixResponse)
+async def autofix_prompt(
+    payload: PromptAutoFixRequest, workspace_id: WorkspaceWrite
+) -> PromptAutoFixResponse:
+    """Fix only the targeted failing part(s) of a prompt without rewriting the rest."""
+    tones = _normalize_tones(payload.custom_tones) if payload.custom_tones else None
+    fixed_prompt, applied_fixes, review = apply_prompt_fix(
+        payload.custom_generation_prompt,
+        issue_id=payload.issue_id,
+        custom_tones=tones,
+    )
+    return PromptAutoFixResponse(
+        fixed_prompt=fixed_prompt,
+        applied_count=len(applied_fixes),
+        applied_fixes=applied_fixes,
+        review=PromptReviewResponse(
+            can_save=review.can_save,
+            summary=review.summary,
+            issues=review.blocking_messages,
+            items=[PromptIssueResponse(**item.to_dict()) for item in review.issues],
+        ),
+    )
 
 
 @router.post("/{channel_id}/test-prompt")
@@ -695,6 +755,16 @@ async def test_channel_prompt(
     language = app_settings.comment_language
     count = max(1, min(5, app_settings.suggested_comment_count))
     effective_prompt = prompt or app_settings.custom_generation_prompt
+    if "custom_tones" in payload.model_fields_set:
+        req_tones = _normalize_tones(payload.custom_tones)
+        effective_tones = req_tones if req_tones is not None else app_settings.custom_tones
+    else:
+        effective_tones = (
+            source.custom_tones if source.custom_tones is not None else app_settings.custom_tones
+        )
+    allowed_tones, allow_custom_tones = resolve_tone_validation(
+        effective_tones, effective_prompt
+    )
     transcript_enabled = await get_transcript_enabled(db, workspace_id)
     recent = list(
         (
@@ -718,14 +788,19 @@ async def test_channel_prompt(
         }
     await _charge_generation_budget_if_needed(db, workspace_id)
     try:
+        gen_kwargs: dict = {
+            "comment_language": language,
+            "custom_prompt": effective_prompt,
+            "max_suggestions": count,
+            "transcript": transcript,
+        }
+        if effective_tones:
+            gen_kwargs["custom_tones"] = effective_tones
         raw = await generate_initial_drafts(
             video.title,
             category,
             video.description,
-            comment_language=language,
-            custom_prompt=effective_prompt,
-            max_suggestions=count,
-            transcript=transcript,
+            **gen_kwargs,
         )
     except NebiusOutputError:
         return {
@@ -741,7 +816,13 @@ async def test_channel_prompt(
         ) from exc
     return {
         "video_title": video.title,
-        **preview_output(raw, f"{video.title}\n{video.description}", recent),
+        **preview_output(
+            raw,
+            f"{video.title}\n{video.description}",
+            recent,
+            allowed_tones=allowed_tones,
+            allow_custom_tones=allow_custom_tones,
+        ),
     }
 
 

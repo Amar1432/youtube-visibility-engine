@@ -31,6 +31,7 @@ import {
   notifyInboxUpdated,
 } from "@/lib/api";
 import { Badge, Button, buttonVariants, Card, Input, Select, Textarea } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 type StatusFilter =
@@ -181,6 +182,7 @@ function draftContainerClass(state: string): string {
 }
 
 export default function InboxPage() {
+  const toast = useToast();
   const [summary, setSummary] = useState<InboxSummary>(EMPTY_SUMMARY);
   const [channel, setChannel] = useState<InboxChannelStatus>(EMPTY_CHANNEL);
   const [videos, setVideos] = useState<InboxVideoFilterItem[]>([]);
@@ -334,7 +336,16 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await apiFetch<InboxSyncResponse>("/api/inbox/sync", { method: "POST" });
+      const res = await toast.track(
+        apiFetch<InboxSyncResponse>("/api/inbox/sync", { method: "POST" }),
+        {
+          pending: "Syncing YouTube comments...",
+          success: (r) =>
+            `Synced ${r.synced_comments} viewer comments (${r.new_comments} new, ${r.updated_comments} updated).`,
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to sync YouTube comments",
+        },
+      );
       setNotice(
         `Synced ${res.synced_comments} viewer comments (${res.new_comments} new, ${res.updated_comments} updated).`,
       );
@@ -351,14 +362,23 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await apiFetch<{ ignored_count: number }>("/api/inbox/mark-all-ignored", {
-        method: "POST",
-        body: JSON.stringify({
-          video_id: videoFilter === "all" ? null : videoFilter,
-          intent: intentFilter === "all" ? null : intentFilter,
-          q: debouncedQuery || null,
+      const res = await toast.track(
+        apiFetch<{ ignored_count: number }>("/api/inbox/mark-all-ignored", {
+          method: "POST",
+          body: JSON.stringify({
+            video_id: videoFilter === "all" ? null : videoFilter,
+            intent: intentFilter === "all" ? null : intentFilter,
+            q: debouncedQuery || null,
+          }),
         }),
-      });
+        {
+          pending: "Marking open comments as ignored...",
+          success: (r) =>
+            `Marked ${r.ignored_count} open comment${r.ignored_count === 1 ? "" : "s"} as ignored.`,
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to ignore open comments",
+        },
+      );
       setConfirmIgnoreAll(false);
       setNotice(`Marked ${res.ignored_count} open comment${res.ignored_count === 1 ? "" : "s"} as ignored.`);
       await loadInbox();
@@ -375,10 +395,18 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await apiFetch<InboxCommentItem>(`/api/inbox/comments/${comment.id}/ignore`, {
-        method: "POST",
-        body: JSON.stringify({ ignored }),
-      });
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(`/api/inbox/comments/${comment.id}/ignore`, {
+          method: "POST",
+          body: JSON.stringify({ ignored }),
+        }),
+        {
+          pending: ignored ? "Ignoring comment..." : "Restoring comment...",
+          success: ignored ? "Comment marked as ignored." : "Comment restored to inbox.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to update comment status",
+        },
+      );
       await refreshSummaryAndSelection(updated);
       setNotice(ignored ? "Comment marked as ignored." : "Comment restored to inbox.");
     } catch (err) {
@@ -393,11 +421,16 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await apiFetch<InboxCommentItem>(
-        `/api/inbox/comments/${commentId}/generate-drafts`,
-        {
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(`/api/inbox/comments/${commentId}/generate-drafts`, {
           method: "POST",
           body: JSON.stringify({ tone: selectedTone }),
+        }),
+        {
+          pending: "Generating AI reply drafts...",
+          success: "Generated new AI reply alternatives.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to generate reply drafts",
         },
       );
       await refreshSummaryAndSelection(updated);
@@ -416,15 +449,34 @@ export default function InboxPage() {
     setBusyKey(`draft-${draft.id}-${action}`);
     setError(null);
     setNotice(null);
+    const msgMap = {
+      approve: {
+        pending: "Approving reply draft...",
+        success: "Reply draft approved. Confirm Publish when ready.",
+      },
+      regenerate: {
+        pending: "Regenerating reply draft...",
+        success: "Regenerated reply draft.",
+      },
+      reject: {
+        pending: "Rejecting reply draft...",
+        success: "Reply draft rejected.",
+      },
+    };
     try {
-      const updated = await apiFetch<InboxCommentItem>(
-        `/api/inbox/drafts/${draft.id}/${action}`,
-        { method: "POST" },
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(`/api/inbox/drafts/${draft.id}/${action}`, {
+          method: "POST",
+        }),
+        {
+          pending: msgMap[action].pending,
+          success: msgMap[action].success,
+          error: (err) =>
+            err instanceof Error ? err.message : `Failed to ${action} draft`,
+        },
       );
       await refreshSummaryAndSelection(updated);
-      if (action === "approve") setNotice("Reply draft approved. Confirm Publish when ready.");
-      if (action === "regenerate") setNotice("Regenerated reply draft.");
-      if (action === "reject") setNotice("Reply draft rejected.");
+      setNotice(msgMap[action].success);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to ${action} draft`);
     } finally {
@@ -439,10 +491,18 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await apiFetch<InboxCommentItem>(`/api/inbox/drafts/${draftId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ text: clean }),
-      });
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(`/api/inbox/drafts/${draftId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ text: clean }),
+        }),
+        {
+          pending: "Saving draft edit...",
+          success: "Draft edit saved for review.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to save draft edit",
+        },
+      );
       setEditingDraftId(null);
       setEditDraftText("");
       await refreshSummaryAndSelection(updated);
@@ -461,11 +521,16 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await apiFetch<InboxCommentItem>(
-        `/api/inbox/comments/${commentId}/custom-draft`,
-        {
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(`/api/inbox/comments/${commentId}/custom-draft`, {
           method: "POST",
           body: JSON.stringify({ text: clean }),
+        }),
+        {
+          pending: "Saving custom reply draft...",
+          success: "Custom reply saved as an approved draft.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to save custom draft",
         },
       );
       setCustomTexts((prev) => ({ ...prev, [commentId]: "" }));
@@ -494,8 +559,16 @@ export default function InboxPage() {
       } else if (options.text) {
         params.set("text", options.text.trim());
       }
-      const preview = await apiFetch<InboxPublishPreview>(
-        `/api/inbox/comments/${commentId}/publish-preview?${params.toString()}`,
+      const preview = await toast.track(
+        apiFetch<InboxPublishPreview>(
+          `/api/inbox/comments/${commentId}/publish-preview?${params.toString()}`,
+        ),
+        {
+          pending: "Preparing publish preview...",
+          success: "Reply publish preview ready.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to prepare publish confirmation",
+        },
       );
       setPublishPreview(preview);
     } catch (err) {
@@ -511,15 +584,23 @@ export default function InboxPage() {
     setError(null);
     setNotice(null);
     try {
-      const updated = await apiFetch<InboxCommentItem>(
-        `/api/inbox/comments/${publishPreview.inbox_comment_id}/publish-reply`,
+      const updated = await toast.track(
+        apiFetch<InboxCommentItem>(
+          `/api/inbox/comments/${publishPreview.inbox_comment_id}/publish-reply`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              draft_id: publishPreview.draft_id,
+              text: publishPreview.draft_id === null ? publishPreview.text : null,
+              confirmation: publishPreview.confirmation,
+            }),
+          },
+        ),
         {
-          method: "POST",
-          body: JSON.stringify({
-            draft_id: publishPreview.draft_id,
-            text: publishPreview.draft_id === null ? publishPreview.text : null,
-            confirmation: publishPreview.confirmation,
-          }),
+          pending: "Publishing reply to YouTube...",
+          success: "Reply published to YouTube.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to publish reply",
         },
       );
       if (publishPreview.draft_id === null) {
@@ -1054,12 +1135,12 @@ export default function InboxPage() {
                       variant="outline"
                       className="h-8"
                       onClick={() => handleGenerateDrafts(selectedComment.id)}
-                      disabled={
-                        generatingCommentId === selectedComment.id ||
-                        selectedComment.status === "ignored"
-                      }
+                      loading={generatingCommentId === selectedComment.id}
+                      disabled={selectedComment.status === "ignored"}
                     >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      {generatingCommentId !== selectedComment.id && (
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                       <span>
                         {generatingCommentId === selectedComment.id
                           ? "Generating..."
@@ -1150,7 +1231,8 @@ export default function InboxPage() {
                                   type="button"
                                   size="sm"
                                   onClick={() => handleSaveEditDraft(draft.id)}
-                                  disabled={cardBusy || !editDraftText.trim()}
+                                  loading={busyKey === `draft-${draft.id}-edit`}
+                                  disabled={Boolean(cardBusy) || !editDraftText.trim()}
                                 >
                                   Save edit
                                 </Button>
@@ -1181,9 +1263,12 @@ export default function InboxPage() {
                                       draftId: draft.id,
                                     })
                                   }
-                                  disabled={!canPublish || cardBusy}
+                                  loading={busyKey === `preview-${draft.id}`}
+                                  disabled={!canPublish || Boolean(cardBusy)}
                                 >
-                                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                                  {busyKey !== `preview-${draft.id}` && (
+                                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                                  )}
                                   <span>Publish Reply</span>
                                 </Button>
                               )}
@@ -1195,9 +1280,12 @@ export default function InboxPage() {
                                   variant="outline"
                                   aria-label={`Approve ${draft.tone} reply draft`}
                                   onClick={() => handleDraftAction(draft, "approve")}
-                                  disabled={cardBusy}
+                                  loading={busyKey === `draft-${draft.id}-approve`}
+                                  disabled={Boolean(cardBusy)}
                                 >
-                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {busyKey !== `draft-${draft.id}-approve` && (
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
                                   <span>Approve</span>
                                 </Button>
                               )}
@@ -1213,7 +1301,7 @@ export default function InboxPage() {
                                       setEditingDraftId(draft.id);
                                       setEditDraftText(draft.text);
                                     }}
-                                    disabled={cardBusy}
+                                    disabled={Boolean(cardBusy)}
                                   >
                                     <Pencil className="h-3 w-3" aria-hidden="true" />
                                     <span>Edit</span>
@@ -1225,9 +1313,12 @@ export default function InboxPage() {
                                     variant="outline"
                                     aria-label={`Regenerate ${draft.tone} reply draft`}
                                     onClick={() => handleDraftAction(draft, "regenerate")}
-                                    disabled={cardBusy}
+                                    loading={busyKey === `draft-${draft.id}-regenerate`}
+                                    disabled={Boolean(cardBusy)}
                                   >
-                                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                                    {busyKey !== `draft-${draft.id}-regenerate` && (
+                                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                                    )}
                                     <span>Regenerate</span>
                                   </Button>
 
@@ -1238,9 +1329,12 @@ export default function InboxPage() {
                                     aria-label={`Reject ${draft.tone} reply draft`}
                                     className="border-red-500/35 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300"
                                     onClick={() => handleDraftAction(draft, "reject")}
-                                    disabled={cardBusy}
+                                    loading={busyKey === `draft-${draft.id}-reject`}
+                                    disabled={Boolean(cardBusy)}
                                   >
-                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {busyKey !== `draft-${draft.id}-reject` && (
+                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
                                     <span>Reject</span>
                                   </Button>
                                 </>
@@ -1312,9 +1406,8 @@ export default function InboxPage() {
                       size="sm"
                       variant="outline"
                       onClick={() => handleSaveCustomDraft(selectedComment.id)}
-                      disabled={
-                        !customDraftValue.trim() || busyKey === `custom-${selectedComment.id}`
-                      }
+                      loading={busyKey === `custom-${selectedComment.id}`}
+                      disabled={!customDraftValue.trim()}
                     >
                       Save Draft
                     </Button>
@@ -1326,11 +1419,8 @@ export default function InboxPage() {
                           text: customDraftValue,
                         })
                       }
-                      disabled={
-                        !canPublish ||
-                        !customDraftValue.trim() ||
-                        busyKey === `preview-custom-${selectedComment.id}`
-                      }
+                      loading={busyKey === `preview-custom-${selectedComment.id}`}
+                      disabled={!canPublish || !customDraftValue.trim()}
                     >
                       Publish Reply
                     </Button>
@@ -1401,7 +1491,7 @@ export default function InboxPage() {
                 type="button"
                 className="bg-emerald-600 text-white hover:bg-emerald-500"
                 onClick={handleConfirmPublish}
-                disabled={publishingReply}
+                loading={publishingReply}
               >
                 {publishingReply ? "Publishing..." : "Confirm & Publish Reply"}
               </Button>

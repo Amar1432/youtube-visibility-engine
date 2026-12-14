@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { AlertTriangle, Eye, EyeOff, Lock } from "lucide-react";
 import { Badge, Button, Card, Input, Label } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { apiFetch } from "@/lib/api";
 
 export function CloseAccountCard() {
+  const toast = useToast();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -19,10 +21,17 @@ export function CloseAccountCard() {
     setBusy(true);
     setError(null);
     try {
-      await apiFetch<{ status: string }>("/api/auth/close", {
-        method: "POST",
-        body: JSON.stringify({ password, confirm: true }),
-      });
+      await toast.track(
+        apiFetch<{ status: string }>("/api/auth/close", {
+          method: "POST",
+          body: JSON.stringify({ password, confirm: true }),
+        }),
+        {
+          pending: "Closing account...",
+          success: "Account closed.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to close account"),
+        },
+      );
       window.location.href = "/";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to close account");
@@ -105,10 +114,11 @@ export function CloseAccountCard() {
           <Button
             type="submit"
             variant="danger"
-            disabled={busy || !confirm || !password}
+            loading={busy}
+            disabled={!confirm || !password}
             className="shrink-0"
           >
-            <Lock className="h-3.5 w-3.5" />
+            {!busy && <Lock className="h-3.5 w-3.5" />}
             {busy ? "Closing..." : "Permanently Close Account"}
           </Button>
         </div>

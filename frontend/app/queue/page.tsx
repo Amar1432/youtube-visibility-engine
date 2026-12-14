@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { QueueVideoCard, type PublishPreview } from "@/components/queue-video-card";
+import { useToast } from "@/components/toast-provider";
 import { Badge, Button, Card, Input, Select } from "@/components/ui";
 import {
   apiFetch,
@@ -75,6 +76,7 @@ function QueueContent() {
   const requestedVideo = searchParams.get("video")?.trim() ?? "";
   const attemptedVideoFallbackRef = useRef<Set<string>>(new Set());
   const clearDialogRef = useRef<HTMLDialogElement>(null);
+  const toast = useToast();
 
   const [groups, setGroups] = useState<CommentGroup[]>([]);
   const [pubSettings, setPubSettings] = useState<PublishingSettings | null>(null);
@@ -192,7 +194,15 @@ function QueueContent() {
     setClearing(true);
     setError(null);
     try {
-      await apiFetch<{ cleared: number }>("/api/comments/clear", { method: "POST" });
+      const res = await toast.track(
+        apiFetch<{ cleared: number }>("/api/comments/clear", { method: "POST" }),
+        {
+          pending: "Clearing approval queue...",
+          success: (r) => `Cleared ${r.cleared} draft${r.cleared === 1 ? "" : "s"} from queue.`,
+          error: (err) => (err instanceof Error ? err.message : "Failed to clear queue"),
+        },
+      );
+      void res;
       setClearModalOpen(false);
       setPreview(null);
       setEditingId(null);
@@ -209,10 +219,17 @@ function QueueContent() {
     if (!text) return;
     setError(null);
     try {
-      await apiFetch<CommentItem>("/api/comments/custom", {
-        method: "POST",
-        body: JSON.stringify({ video_id: videoId, text }),
-      });
+      await toast.track(
+        apiFetch<CommentItem>("/api/comments/custom", {
+          method: "POST",
+          body: JSON.stringify({ video_id: videoId, text }),
+        }),
+        {
+          pending: "Saving custom comment...",
+          success: "Custom comment added.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to add custom comment"),
+        },
+      );
       setCustomTexts((prev) => ({ ...prev, [videoId]: "" }));
       await loadQueue(requestedVideo);
     } catch (err) {
@@ -226,10 +243,29 @@ function QueueContent() {
   ) {
     setBusyId(commentId);
     setError(null);
+    const pendingLabels = {
+      approve: "Approving draft...",
+      reject: "Rejecting draft...",
+      regenerate: "Regenerating draft...",
+      cancel: "Cancelling scheduled post...",
+    };
+    const successLabels = {
+      approve: "Draft approved.",
+      reject: "Draft rejected.",
+      regenerate: "Generated fresh draft.",
+      cancel: "Scheduled post cancelled.",
+    };
     try {
-      await apiFetch<CommentItem>(`/api/comments/${commentId}/${action}`, {
-        method: "POST",
-      });
+      await toast.track(
+        apiFetch<CommentItem>(`/api/comments/${commentId}/${action}`, {
+          method: "POST",
+        }),
+        {
+          pending: pendingLabels[action],
+          success: successLabels[action],
+          error: (err) => (err instanceof Error ? err.message : `Failed to ${action}`),
+        },
+      );
       await loadQueue(requestedVideo);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to ${action}`);
@@ -243,8 +279,13 @@ function QueueContent() {
     setError(null);
     setPreview(null);
     try {
-      const response = await apiFetch<PublishPreview>(
-        `/api/comments/${commentId}/publish-preview`,
+      const response = await toast.track(
+        apiFetch<PublishPreview>(`/api/comments/${commentId}/publish-preview`),
+        {
+          pending: "Preparing publish preview...",
+          success: "Publish preview ready.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to prepare publish"),
+        },
       );
       setDelaySeconds(String(pubSettings?.publish_delay_seconds ?? 60));
       setPreview({ ...response, commentId });
@@ -260,13 +301,20 @@ function QueueContent() {
     setBusyId(commentId);
     setError(null);
     try {
-      await apiFetch<CommentItem>(`/api/comments/${commentId}/publish`, {
-        method: "POST",
-        body: JSON.stringify({
-          delay_seconds: Number(delaySeconds),
-          confirmation: preview.confirmation,
+      await toast.track(
+        apiFetch<CommentItem>(`/api/comments/${commentId}/publish`, {
+          method: "POST",
+          body: JSON.stringify({
+            delay_seconds: Number(delaySeconds),
+            confirmation: preview.confirmation,
+          }),
         }),
-      });
+        {
+          pending: "Scheduling comment publish...",
+          success: "Comment scheduled for publishing.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to schedule publish"),
+        },
+      );
       setPreview(null);
       await loadQueue(requestedVideo);
     } catch (err) {
@@ -284,13 +332,20 @@ function QueueContent() {
     setBusyId(commentId);
     setError(null);
     try {
-      await apiFetch<CommentItem>(`/api/comments/${commentId}/recover`, {
-        method: "POST",
-        body: JSON.stringify({
-          outcome,
-          youtube_comment_id: outcome === "verified_posted" ? recoveryYtId : undefined,
+      await toast.track(
+        apiFetch<CommentItem>(`/api/comments/${commentId}/recover`, {
+          method: "POST",
+          body: JSON.stringify({
+            outcome,
+            youtube_comment_id: outcome === "verified_posted" ? recoveryYtId : undefined,
+          }),
         }),
-      });
+        {
+          pending: "Saving recovery decision...",
+          success: "Recovery status recorded.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to recover send"),
+        },
+      );
       setRecoveryCommentId(null);
       setRecoveryYtId("");
       await loadQueue(requestedVideo);
@@ -305,10 +360,17 @@ function QueueContent() {
     setBusyId(commentId);
     setError(null);
     try {
-      await apiFetch<CommentItem>(`/api/comments/${commentId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ text: editText }),
-      });
+      await toast.track(
+        apiFetch<CommentItem>(`/api/comments/${commentId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ text: editText }),
+        }),
+        {
+          pending: "Saving comment edit...",
+          success: "Comment edit saved.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to save edit"),
+        },
+      );
       setEditingId(null);
       await loadQueue(requestedVideo);
     } catch (err) {
@@ -802,7 +864,7 @@ function QueueContent() {
             <Button
               type="button"
               variant="destructive"
-              disabled={clearing}
+              loading={clearing}
               onClick={handleClearQueue}
             >
               {clearing ? "Clearing..." : "Clear pending items"}

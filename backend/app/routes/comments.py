@@ -727,6 +727,9 @@ async def regenerate_comment(
     if await get_transcript_enabled(db, workspace_id):
         transcript = await fetch_video_transcript(video.youtube_video_id)
     transcript_kwargs = {"transcript": transcript} if transcript else {}
+    repl_kwargs: dict = dict(transcript_kwargs)
+    if eff.custom_tones:
+        repl_kwargs["custom_tones"] = eff.custom_tones
     try:
         raw = await request_replacement_drafts(
             title=video.title or "",
@@ -736,7 +739,7 @@ async def regenerate_comment(
             accepted_texts=comparison_texts + [comment.text],
             comment_language=app_settings.comment_language,
             custom_prompt=eff.custom_generation_prompt,
-            **transcript_kwargs,
+            **repl_kwargs,
         )
     except NebiusError as exc:
         raise HTTPException(
@@ -769,6 +772,7 @@ async def regenerate_comment(
         candidate_item,
         existing_texts=comparison_texts + [comment.text],
         source_metadata_text=source_meta,
+        allowed_tones={comment.tone},
     )
     if draft is None:
         raise HTTPException(

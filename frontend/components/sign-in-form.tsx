@@ -78,7 +78,7 @@ export function SignInForm({
           />
         </div>
         {error && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>}
-        <Button type="submit" className="w-full" disabled={busy}>
+        <Button type="submit" className="w-full" loading={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>

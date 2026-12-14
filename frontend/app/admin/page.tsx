@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Lock, Search } from "lucide-react";
 import { AdminUserCard } from "@/components/admin-user-card";
+import { useToast } from "@/components/toast-provider";
 import { Badge, Button, Card, Input, Label } from "@/components/ui";
 import {
   AdminPlatformLimits,
@@ -63,6 +64,7 @@ function CapacityCard({
 }
 
 export default function AdminPage() {
+  const toast = useToast();
   const [me, setMe] = useState<User | null>(null);
   const [limits, setLimits] = useState<AdminPlatformLimits | null>(null);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -144,20 +146,28 @@ export default function AdminPage() {
     setError("");
     setNotice("");
     try {
-      const updated = await apiFetch<AdminPlatformLimits>("/api/admin/limits", {
-        method: "PATCH",
-        body: JSON.stringify({
-          registration_enabled: registrationEnabled,
-          transcript_enabled: transcriptEnabled,
-          max_active_accounts: Number.parseInt(maxAccounts, 10),
-          max_monitored_channels: Number.parseInt(maxChannels, 10),
-          workspace_follow_limit: Number.parseInt(defaultFollowLimit, 10),
-          workspace_daily_generation_limit: Number.parseInt(defaultGenLimit, 10),
-          global_daily_generation_limit: Number.parseInt(globalGenLimit, 10),
-          daily_publish_limit: Number.parseInt(defaultPublishLimit, 10),
-          global_daily_publish_limit: Number.parseInt(globalPublishLimit, 10),
+      const updated = await toast.track(
+        apiFetch<AdminPlatformLimits>("/api/admin/limits", {
+          method: "PATCH",
+          body: JSON.stringify({
+            registration_enabled: registrationEnabled,
+            transcript_enabled: transcriptEnabled,
+            max_active_accounts: Number.parseInt(maxAccounts, 10),
+            max_monitored_channels: Number.parseInt(maxChannels, 10),
+            workspace_follow_limit: Number.parseInt(defaultFollowLimit, 10),
+            workspace_daily_generation_limit: Number.parseInt(defaultGenLimit, 10),
+            global_daily_generation_limit: Number.parseInt(globalGenLimit, 10),
+            daily_publish_limit: Number.parseInt(defaultPublishLimit, 10),
+            global_daily_publish_limit: Number.parseInt(globalPublishLimit, 10),
+          }),
         }),
-      });
+        {
+          pending: "Saving global platform limits...",
+          success: "Saved global platform limits.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to save global limits",
+        },
+      );
       syncLimitsForm(updated);
       const refreshedUsers = await apiFetch<AdminUserItem[]>("/api/admin/users");
       setUsers(refreshedUsers);
@@ -178,10 +188,17 @@ export default function AdminPage() {
       const body = generatePassword
         ? { email: newEmail, generate_password: true }
         : { email: newEmail, password: newPassword, generate_password: false };
-      const created = await apiFetch<AdminUserCreatedResponse>("/api/admin/users", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const created = await toast.track(
+        apiFetch<AdminUserCreatedResponse>("/api/admin/users", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+        {
+          pending: "Creating user account...",
+          success: (res) => `Created user ${res.user.email || `#${res.user.id}`}.`,
+          error: (err) => (err instanceof Error ? err.message : "Failed to create user"),
+        },
+      );
       setUsers((prev) => [...prev, created.user]);
       setNewEmail("");
       setNewPassword("");
@@ -510,7 +527,7 @@ export default function AdminPage() {
               </div>
 
               <div className="flex justify-end border-t border-border pt-3">
-                <Button type="submit" disabled={savingLimits}>
+                <Button type="submit" loading={savingLimits}>
                   {savingLimits ? "Saving..." : "Save Global Limits"}
                 </Button>
               </div>
@@ -586,7 +603,7 @@ export default function AdminPage() {
             </div>
 
             <div className="border-t border-border pt-3">
-              <Button type="submit" className="w-full" disabled={creatingUser}>
+              <Button type="submit" className="w-full" loading={creatingUser}>
                 {creatingUser ? "Creating..." : "Create User"}
               </Button>
             </div>

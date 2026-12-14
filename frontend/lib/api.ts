@@ -76,6 +76,39 @@ export interface Analytics {
   comments_posted: number;
 }
 
+export interface CustomToneItem {
+  name: string;
+  description: string;
+}
+
+export interface PromptIssueItem {
+  id: string;
+  code: string;
+  severity: "error" | "warning";
+  title: string;
+  message: string;
+  suggestions: string[];
+  matched_text: string | null;
+  start: number | null;
+  end: number | null;
+  auto_fixable: boolean;
+  fix_label: string | null;
+}
+
+export interface PromptReviewResponse {
+  can_save: boolean;
+  summary: string;
+  issues: string[];
+  items: PromptIssueItem[];
+}
+
+export interface PromptAutoFixResponse {
+  fixed_prompt: string;
+  applied_count: number;
+  applied_fixes: Array<{ id: string; code: string; title: string }>;
+  review: PromptReviewResponse;
+}
+
 export interface PublishingSettings {
   connected: boolean;
   posting_channel_id: string | null;
@@ -98,6 +131,8 @@ export interface PublishingSettings {
   suggested_comment_count: number;
   custom_generation_prompt: string | null;
   default_generation_prompt: string;
+  custom_tones?: CustomToneItem[] | null;
+  default_tones?: CustomToneItem[];
 }
 
 export interface TelegramSettings {
@@ -128,6 +163,7 @@ export interface Channel {
   monitoring_started_at: string;
   is_active: boolean;
   custom_generation_prompt?: string | null;
+  custom_tones?: CustomToneItem[] | null;
   auto_reply_enabled?: boolean | null;
   shorts_comments_enabled?: boolean | null;
   automation_enabled?: boolean | null;

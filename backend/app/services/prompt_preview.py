@@ -36,7 +36,13 @@ def parse_video_link(value: str) -> str:
         ) from exc
 
 
-def preview_output(raw: dict, source_text: str, recent_texts: list[str]) -> dict:
+def preview_output(
+    raw: dict,
+    source_text: str,
+    recent_texts: list[str],
+    allowed_tones: set[str] | None = None,
+    allow_custom_tones: bool = False,
+) -> dict:
     comments = raw.get("comments")
     if not isinstance(comments, list):
         return {"comments": [], "issues": ['Invalid output: "comments" must be a list.']}
@@ -47,7 +53,13 @@ def preview_output(raw: dict, source_text: str, recent_texts: list[str]) -> dict
         }
     if validate_context(raw.get("context")) is None:
         return {"comments": [], "issues": ['Invalid output: "context" is missing or malformed.']}
-    accepted, failed = _validate_batch(comments, recent_texts, source_text)
+    accepted, failed = _validate_batch(
+        comments,
+        recent_texts,
+        source_text,
+        allowed_tones=allowed_tones,
+        allow_custom_tones=allow_custom_tones,
+    )
     return {
         "comments": [
             {"tone": draft.tone, "text": draft.text, "score": draft.rank_score}

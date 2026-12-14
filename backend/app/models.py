@@ -172,6 +172,7 @@ class WorkspaceFollow(Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
     custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_tones: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     auto_reply_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     shorts_comments_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     automation_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -196,6 +197,7 @@ class Channel(Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_tones: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     auto_reply_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     shorts_comments_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     automation_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -636,6 +638,7 @@ class AppSettings(Base):
         Integer, nullable=False, default=5, server_default="5"
     )
     custom_generation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_tones: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

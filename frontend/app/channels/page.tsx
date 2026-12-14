@@ -18,11 +18,27 @@ import {
   apiFetch,
   BulkChannelUploadResponse,
   Channel,
+  CustomToneItem,
   fetchSampleChannelsCsv,
+  PromptReviewResponse,
   PublishingSettings,
 } from "@/lib/api";
-import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
+import {
+  normalizeToneLabel,
+  PromptToneEditor,
+  validateCustomTonesList,
+} from "@/components/prompt-tone-editor";
+import { useToast } from "@/components/toast-provider";
+import { Badge, Button, Card, Input, Label, Select } from "@/components/ui";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
+
+const DEFAULT_FALLBACK_TONES: CustomToneItem[] = [
+  { name: "funny", description: "light joke specific to the topic" },
+  { name: "curious", description: "one concrete follow-up question" },
+  { name: "insightful", description: "thoughtful implication from the source material" },
+  { name: "contrarian", description: "respectful tradeoff or alternative explanation" },
+  { name: "discussion", description: "invite others to share a relevant experience or perspective" },
+];
 
 interface PromptTestResult {
   video_title: string;
@@ -120,6 +136,7 @@ function TriStateOverrideControl({
 }
 
 export default function ChannelsPage() {
+  const toast = useToast();
   const [channels, setChannels] = useState<Channel[]>([]);
   const [settings, setSettings] = useState<PublishingSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,9 +163,11 @@ export default function ChannelsPage() {
   const [editName, setEditName] = useState("");
   const [editCategory, setEditCategory] = useState("");
   const [editCustomPrompt, setEditCustomPrompt] = useState("");
-  const editCustomPromptRef = useRef("");
-  const [promptReview, setPromptReview] = useState<string[] | null>(null);
-  const [reviewingPrompt, setReviewingPrompt] = useState(false);
+  const [inheritPrompt, setInheritPrompt] = useState(true);
+  const [editCustomTones, setEditCustomTones] = useState<CustomToneItem[] | null>(null);
+  const [promptReview, setPromptReview] = useState<PromptReviewResponse | null>(null);
+  const [editSaveError, setEditSaveError] = useState<string | null>(null);
+  const editErrorRef = useRef<HTMLDivElement | null>(null);
   const [videoLink, setVideoLink] = useState("");
   const [promptTest, setPromptTest] = useState<PromptTestResult | null>(null);
   const [testingPrompt, setTestingPrompt] = useState(false);
@@ -158,6 +177,7 @@ export default function ChannelsPage() {
   const [editShortsComments, setEditShortsComments] = useState<boolean | null>(null);
   const [editAutomation, setEditAutomation] = useState<boolean | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [removingId, setRemovingId] = useState<number | null>(null);
 
   async function loadChannels() {
     setLoading(true);
@@ -186,14 +206,21 @@ export default function ChannelsPage() {
     setError(null);
     setBulkResult(null);
     try {
-      const created = await apiFetch<Channel>("/api/channels", {
-        method: "POST",
-        body: JSON.stringify({
-          youtube_channel_id: channelId,
-          display_name: displayName || undefined,
-          category,
+      const created = await toast.track(
+        apiFetch<Channel>("/api/channels", {
+          method: "POST",
+          body: JSON.stringify({
+            youtube_channel_id: channelId,
+            display_name: displayName || undefined,
+            category,
+          }),
         }),
-      });
+        {
+          pending: "Adding channel...",
+          success: (ch) => `Added channel ${ch.display_name}.`,
+          error: (err) => (err instanceof Error ? err.message : "Failed to add channel"),
+        },
+      );
       setChannels((prev) => [created, ...prev]);
       setSettings((prev) =>
         prev
@@ -217,7 +244,12 @@ export default function ChannelsPage() {
     setDownloadingSample(true);
     setError(null);
     try {
-      const csvContent = await fetchSampleChannelsCsv();
+      const csvContent = await toast.track(fetchSampleChannelsCsv(), {
+        pending: "Downloading sample CSV...",
+        success: "Sample CSV downloaded.",
+        error: (err) =>
+          err instanceof Error ? err.message : "Failed to download sample CSV",
+      });
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -271,10 +303,18 @@ export default function ChannelsPage() {
     setError(null);
     setBulkResult(null);
     try {
-      const result = await apiFetch<BulkChannelUploadResponse>("/api/channels/bulk", {
-        method: "POST",
-        body: JSON.stringify({ csv_text: csvText }),
-      });
+      const result = await toast.track(
+        apiFetch<BulkChannelUploadResponse>("/api/channels/bulk", {
+          method: "POST",
+          body: JSON.stringify({ csv_text: csvText }),
+        }),
+        {
+          pending: "Importing channels from CSV...",
+          success: (res) =>
+            `CSV import complete: ${res.added_count} added, ${res.skipped_count} skipped, ${res.failed_count} failed.`,
+          error: (err) => (err instanceof Error ? err.message : "Bulk CSV import failed"),
+        },
+      );
       setBulkResult(result);
       setCsvFileName(null);
       setCsvText("");
@@ -289,44 +329,97 @@ export default function ChannelsPage() {
     }
   }
 
-  async function handleSaveEdit(id: number) {
-    setError(null);
-    setSavingEdit(true);
-    try {
-      const updated = await apiFetch<Channel>(`/api/channels/${id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          display_name: editName,
-          category: editCategory,
-          custom_generation_prompt: editCustomPrompt.trim() || null,
-          auto_reply_enabled: editAutoReply,
-          shorts_comments_enabled: editShortsComments,
-          automation_enabled: editAutomation,
-        }),
-      });
-      setChannels((prev) => prev.map((c) => (c.id === id ? updated : c)));
-      setEditingId(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update channel");
-    } finally {
-      setSavingEdit(false);
-    }
+  function focusEditError() {
+    requestAnimationFrame(() => editErrorRef.current?.focus());
   }
 
-  async function handleReviewPrompt() {
-    setReviewingPrompt(true);
-    setPromptReview(null);
-    const reviewed = editCustomPrompt;
+  function buildTonesPayload(tones: CustomToneItem[] | null): CustomToneItem[] | null {
+    if (tones === null) return null;
+    return tones.map((t) => ({
+      name: normalizeToneLabel(t.name),
+      description: t.description.trim(),
+    }));
+  }
+
+  async function handleSaveEdit(id: number) {
+    setError(null);
+    setEditSaveError(null);
+
+    if (!editName.trim()) {
+      setEditSaveError("Display name is required.");
+      focusEditError();
+      return;
+    }
+    const tonesError = validateCustomTonesList(editCustomTones);
+    if (tonesError) {
+      setEditSaveError(tonesError);
+      focusEditError();
+      return;
+    }
+
+    const tonesPayload = buildTonesPayload(editCustomTones);
+    const promptToSave = inheritPrompt ? null : editCustomPrompt.trim() || null;
+
+    if (!inheritPrompt && editCustomPrompt.length > 20000) {
+      try {
+        const rev = await apiFetch<PromptReviewResponse>("/api/channels/review-prompt", {
+          method: "POST",
+          body: JSON.stringify({
+            custom_generation_prompt: editCustomPrompt,
+            custom_tones: tonesPayload,
+          }),
+        });
+        setPromptReview(rev);
+        setEditSaveError(rev.summary);
+      } catch {
+        setEditSaveError("Prompt exceeds the 20,000-character limit.");
+      }
+      focusEditError();
+      return;
+    }
+
+    setSavingEdit(true);
     try {
-      const result = await apiFetch<{ issues: string[] }>("/api/channels/review-prompt", {
-        method: "POST",
-        body: JSON.stringify({ custom_generation_prompt: reviewed.trim() || null }),
-      });
-      if (reviewed === editCustomPromptRef.current) setPromptReview(result.issues);
+      const updated = await toast.track(
+        apiFetch<Channel>(`/api/channels/${id}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            display_name: editName.trim(),
+            category: editCategory,
+            custom_generation_prompt: promptToSave,
+            custom_tones: tonesPayload,
+            auto_reply_enabled: editAutoReply,
+            shorts_comments_enabled: editShortsComments,
+            automation_enabled: editAutomation,
+          }),
+        }),
+        {
+          pending: "Saving channel settings...",
+          success: (ch) => `Saved settings for ${ch.display_name}.`,
+          error: (err) => (err instanceof Error ? err.message : "Failed to update channel"),
+        },
+      );
+      setChannels((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      setEditingId(null);
+      setPromptReview(null);
+      setEditSaveError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to review prompt");
+      const msg = err instanceof Error ? err.message : "Failed to update channel";
+      setEditSaveError(msg);
+      if (promptToSave) {
+        apiFetch<PromptReviewResponse>("/api/channels/review-prompt", {
+          method: "POST",
+          body: JSON.stringify({
+            custom_generation_prompt: editCustomPrompt,
+            custom_tones: tonesPayload,
+          }),
+        })
+          .then((rev) => setPromptReview(rev))
+          .catch(() => {});
+      }
+      focusEditError();
     } finally {
-      setReviewingPrompt(false);
+      setSavingEdit(false);
     }
   }
 
@@ -337,15 +430,34 @@ export default function ChannelsPage() {
   }
 
   async function handleTestPrompt(id: number) {
+    const tonesError = validateCustomTonesList(editCustomTones);
+    if (tonesError) {
+      setTestError(tonesError);
+      return;
+    }
     const revision = ++testRevision.current;
     setTestingPrompt(true);
     setPromptTest(null);
     setTestError(null);
     try {
-      const result = await apiFetch<PromptTestResult>(`/api/channels/${id}/test-prompt`, {
-        method: "POST",
-        body: JSON.stringify({ video_url: videoLink, custom_generation_prompt: editCustomPrompt.trim() || null }),
-      });
+      const result = await toast.track(
+        apiFetch<PromptTestResult>(`/api/channels/${id}/test-prompt`, {
+          method: "POST",
+          body: JSON.stringify({
+            video_url: videoLink,
+            custom_generation_prompt: inheritPrompt ? null : editCustomPrompt.trim() || null,
+            custom_tones: buildTonesPayload(editCustomTones),
+          }),
+        }),
+        {
+          pending: "Generating comment preview...",
+          success: (res) =>
+            res.comments.length > 0
+              ? `Generated ${res.comments.length} preview comment${res.comments.length === 1 ? "" : "s"}.`
+              : "Preview finished with issues.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to test prompt"),
+        },
+      );
       if (revision === testRevision.current) setPromptTest(result);
     } catch (err) {
       if (revision === testRevision.current) setTestError(err instanceof Error ? err.message : "Failed to test prompt");
@@ -356,11 +468,18 @@ export default function ChannelsPage() {
 
   async function handleRemove(id: number) {
     setError(null);
+    setRemovingId(id);
     try {
-      await apiFetch(`/api/channels/${id}`, { method: "DELETE" });
+      await toast.track(apiFetch(`/api/channels/${id}`, { method: "DELETE" }), {
+        pending: "Removing channel...",
+        success: "Channel removed.",
+        error: (err) => (err instanceof Error ? err.message : "Failed to remove channel"),
+      });
       setChannels((prev) => prev.filter((c) => c.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove channel");
+    } finally {
+      setRemovingId((current) => (current === id ? null : current));
     }
   }
 
@@ -476,9 +595,9 @@ export default function ChannelsPage() {
               variant="outline"
               size="sm"
               onClick={handleDownloadSampleCsv}
-              disabled={downloadingSample}
+              loading={downloadingSample}
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {!downloadingSample && <Download className="h-3.5 w-3.5" aria-hidden="true" />}
               {downloadingSample ? "Downloading..." : "Download sample CSV"}
             </Button>
 
@@ -561,8 +680,8 @@ export default function ChannelsPage() {
               onChange={(e) => setCategory(e.target.value)}
               className="lg:w-48"
             />
-            <Button type="submit" disabled={submitting} className="shrink-0">
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <Button type="submit" loading={submitting} className="shrink-0">
+              {!submitting && <Plus className="h-3.5 w-3.5" aria-hidden="true" />}
               {submitting ? "Adding..." : "Add channel"}
             </Button>
           </form>
@@ -599,10 +718,11 @@ export default function ChannelsPage() {
 
               <Button
                 type="submit"
-                disabled={uploadingCsv || !csvText.trim()}
+                loading={uploadingCsv}
+                disabled={!csvText.trim()}
                 className="shrink-0"
               >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                {!uploadingCsv && <Upload className="h-3.5 w-3.5" aria-hidden="true" />}
                 {uploadingCsv ? "Importing..." : "Upload CSV"}
               </Button>
             </div>
@@ -675,6 +795,11 @@ export default function ChannelsPage() {
         )}
       </Card>
 
+      {!loading && !settings && (
+        <p role="alert" className="text-sm text-amber-700">
+          Global settings could not be loaded. Refresh the page to edit channel settings.
+        </p>
+      )}
       {error && (
         <Card className="border-red-500/40 p-3.5 text-[13px] text-red-600 dark:text-red-400">
           {error}
@@ -811,6 +936,11 @@ export default function ChannelsPage() {
                                 Custom prompt
                               </Badge>
                             )}
+                            {ch.custom_tones && ch.custom_tones.length > 0 && (
+                              <Badge tone="neutral" className="rounded-full px-2">
+                                Custom tones ({ch.custom_tones.length})
+                              </Badge>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
@@ -857,14 +987,22 @@ export default function ChannelsPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={!settings}
+                          title={!settings ? "Global settings could not be loaded. Refresh to edit." : undefined}
                           onClick={() => {
                             setEditingId(ch.id);
                             clearPromptTest();
+                            setEditSaveError(null);
                             setVideoLink("");
                             setEditName(ch.display_name);
                             setEditCategory(ch.category);
-                            setEditCustomPrompt(ch.custom_generation_prompt ?? "");
-                            editCustomPromptRef.current = ch.custom_generation_prompt ?? "";
+                            const globalPrompt = settings?.custom_generation_prompt ?? settings?.default_generation_prompt ?? "";
+                            const initialPrompt = ch.custom_generation_prompt ?? globalPrompt;
+                            setEditCustomPrompt(initialPrompt);
+                            setInheritPrompt(ch.custom_generation_prompt == null);
+                            setEditCustomTones(
+                              ch.custom_tones ? ch.custom_tones.map((t) => ({ ...t })) : null,
+                            );
                             setPromptReview(null);
                             setEditAutoReply(ch.auto_reply_enabled ?? null);
                             setEditShortsComments(ch.shorts_comments_enabled ?? null);
@@ -876,10 +1014,11 @@ export default function ChannelsPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          loading={removingId === ch.id}
                           onClick={() => handleRemove(ch.id)}
                           className="border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300"
                         >
-                          Remove
+                          {removingId === ch.id ? "Removing..." : "Remove"}
                         </Button>
                       </div>
                     </div>
@@ -948,66 +1087,102 @@ export default function ChannelsPage() {
                             />
                           </div>
 
-                          <div className="space-y-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <Label htmlFor={`edit-prompt-${ch.id}`} className="text-foreground">
-                                Custom prompt for comments
-                              </Label>
-                              <div className="flex items-center gap-2 text-[11px]">
-                                <span className="text-muted">
-                                  {editCustomPrompt.trim()
-                                    ? "Channel override active"
-                                    : "Inheriting global prompt from Settings"}
-                                </span>
-                                {editCustomPrompt.trim() && (
-                                  <button
-                                    type="button"
-                                    onClick={() => { setEditCustomPrompt(""); editCustomPromptRef.current = ""; setPromptReview(null); clearPromptTest(); }}
-                                    className="cursor-pointer font-medium text-primary hover:underline"
-                                  >
-                                    Reset to global
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            <Textarea
-                              id={`edit-prompt-${ch.id}`}
-                              aria-label="Custom prompt for comments"
-                              rows={3}
-                              maxLength={20000}
-                              value={editCustomPrompt}
-                              onChange={(e) => { setEditCustomPrompt(e.target.value); editCustomPromptRef.current = e.target.value; setPromptReview(null); clearPromptTest(); }}
-                              placeholder="Leave blank to inherit global prompt from Settings..."
+                          <div className="space-y-3">
+                            <PromptToneEditor
+                              mode="channel"
+                              promptText={editCustomPrompt}
+                              inheritPrompt={inheritPrompt}
+                              globalOrDefaultPrompt={
+                                settings?.custom_generation_prompt ??
+                                settings?.default_generation_prompt ??
+                                ""
+                              }
+                              customTones={editCustomTones}
+                              inheritedTones={
+                                settings?.custom_tones ??
+                                settings?.default_tones ??
+                                DEFAULT_FALLBACK_TONES
+                              }
+                              disabled={savingEdit}
+                              review={promptReview}
+                              onPromptChange={(nextText, nextInherit) => {
+                                setEditCustomPrompt(nextText);
+                                setInheritPrompt(nextInherit);
+                                setEditSaveError(null);
+                              }}
+                              onCustomTonesChange={(nextTones) => {
+                                setEditCustomTones(nextTones);
+                                setEditSaveError(null);
+                              }}
+                              onReviewChange={setPromptReview}
+                              onTestClear={clearPromptTest}
+                              markdownPreview={
+                                editCustomPrompt.trim() ? (
+                                  <details className="rounded-md border border-border p-3">
+                                    <summary className="cursor-pointer text-xs font-medium">
+                                      Preview prompt as Markdown
+                                    </summary>
+                                    <div className="mt-3">
+                                      <MarkdownPreview text={editCustomPrompt} />
+                                    </div>
+                                  </details>
+                                ) : null
+                              }
                             />
-                            <Button type="button" variant="outline" size="sm" disabled={reviewingPrompt} onClick={handleReviewPrompt}>
-                              {reviewingPrompt ? "Reviewing..." : "Review prompt"}
-                            </Button>
-                            {promptReview && (
-                              <div role="status" className="text-xs text-muted">
-                                {promptReview.length ? promptReview.map((issue) => <p key={issue}>{issue}</p>) : <p>No common issues found. This basic check cannot guarantee safe or valid model output.</p>}
-                              </div>
-                            )}
-                            {editCustomPrompt.trim() && (
-                              <details className="rounded-md border border-border p-3">
-                                <summary className="cursor-pointer text-xs font-medium">Preview prompt as Markdown</summary>
-                                <div className="mt-3"><MarkdownPreview text={editCustomPrompt} /></div>
-                              </details>
-                            )}
+
                             <div className="space-y-2 rounded-md border border-border p-3">
                               <Label htmlFor={`test-video-${ch.id}`}>Test with a video link</Label>
-                              <p className="text-xs text-muted">Use a public video from this channel. Each test uses your daily generation allowance and shows one initial batch without replacement attempts. It does not save or publish comments.</p>
-                              <Input id={`test-video-${ch.id}`} type="url" placeholder="https://www.youtube.com/watch?v=..." value={videoLink} onChange={(e) => { setVideoLink(e.target.value); clearPromptTest(); }} />
-                              <Button type="button" variant="outline" size="sm" disabled={testingPrompt || !videoLink.trim()} onClick={() => handleTestPrompt(ch.id)}>
+                              <p className="text-xs text-muted">
+                                Use a public video from this channel. Each test uses your daily
+                                generation allowance and shows one initial batch without replacement
+                                attempts. It does not save or publish comments.
+                              </p>
+                              <Input
+                                id={`test-video-${ch.id}`}
+                                type="url"
+                                placeholder="https://www.youtube.com/watch?v=..."
+                                value={videoLink}
+                                onChange={(e) => {
+                                  setVideoLink(e.target.value);
+                                  clearPromptTest();
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                loading={testingPrompt}
+                                disabled={!videoLink.trim()}
+                                onClick={() => handleTestPrompt(ch.id)}
+                              >
                                 {testingPrompt ? "Generating..." : "Generate preview"}
                               </Button>
-                              {testError && <p role="alert" className="text-xs text-red-600">{testError}</p>}
+                              {testError && (
+                                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                                  {testError}
+                                </p>
+                              )}
                               {promptTest && (
                                 <div role="status" className="space-y-3">
-                                  <p className="text-xs font-medium">Preview for {promptTest.video_title}</p>
-                                  {promptTest.issues.map((issue, index) => <p className="text-xs text-amber-700" key={`${index}-${issue}`}>{issue}</p>)}
+                                  <p className="text-xs font-medium">
+                                    Preview for {promptTest.video_title}
+                                  </p>
+                                  {promptTest.issues.map((issue, index) => (
+                                    <p
+                                      className="text-xs text-amber-700 dark:text-amber-300"
+                                      key={`${index}-${issue}`}
+                                    >
+                                      {issue}
+                                    </p>
+                                  ))}
                                   {promptTest.comments.map((comment) => (
-                                    <div className="space-y-1 rounded border border-border p-2" key={comment.tone}>
-                                      <p className="text-xs text-muted">{comment.tone} · AI estimate {comment.score}/100</p>
+                                    <div
+                                      className="space-y-1 rounded border border-border p-2"
+                                      key={comment.tone}
+                                    >
+                                      <p className="text-xs text-muted">
+                                        {comment.tone} · AI estimate {comment.score}/100
+                                      </p>
                                       <MarkdownPreview text={comment.text} />
                                     </div>
                                   ))}
@@ -1017,19 +1192,36 @@ export default function ChannelsPage() {
                           </div>
                         </div>
 
+                        {editSaveError && (
+                          <div
+                            ref={editErrorRef}
+                            tabIndex={-1}
+                            role="alert"
+                            className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 focus:outline-2 focus:outline-ring"
+                          >
+                            <strong>Could not save channel settings:</strong> {editSaveError}
+                          </div>
+                        )}
+
                         <div className="flex gap-1.5">
                           <Button
+                            type="button"
                             size="sm"
-                            disabled={savingEdit}
+                            loading={savingEdit}
                             onClick={() => handleSaveEdit(ch.id)}
                           >
                             {savingEdit ? "Saving..." : "Save"}
                           </Button>
                           <Button
+                            type="button"
                             variant="outline"
                             size="sm"
                             disabled={savingEdit}
-                            onClick={() => setEditingId(null)}
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditSaveError(null);
+                              setPromptReview(null);
+                            }}
                           >
                             Cancel
                           </Button>

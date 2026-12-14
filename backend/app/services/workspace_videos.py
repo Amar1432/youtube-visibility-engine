@@ -34,6 +34,7 @@ class EffectiveChannelSettings(NamedTuple):
     shorts_comments_enabled: bool
     auto_reply_enabled: bool
     custom_generation_prompt: str | None
+    custom_tones: list[dict[str, str]] | None
     automation_disabled_reason: str
     shorts_disabled_reason: str
 
@@ -47,6 +48,7 @@ def resolve_effective_channel_settings(
     ch_shorts = source.shorts_comments_enabled if source is not None else None
     ch_reply = source.auto_reply_enabled if source is not None else None
     ch_prompt = source.custom_generation_prompt if source is not None else None
+    ch_tones = source.custom_tones if source is not None else None
     return EffectiveChannelSettings(
         automation_enabled=(
             bool(ch_auto) if ch_auto is not None else bool(app_settings.automation_enabled)
@@ -61,6 +63,9 @@ def resolve_effective_channel_settings(
         ),
         custom_generation_prompt=(
             ch_prompt if ch_prompt is not None else app_settings.custom_generation_prompt
+        ),
+        custom_tones=(
+            ch_tones if ch_tones is not None else app_settings.custom_tones
         ),
         automation_disabled_reason=(
             CHANNEL_AUTOMATION_DISABLED_REASON

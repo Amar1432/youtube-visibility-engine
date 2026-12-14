@@ -1,10 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, RotateCcw, SlidersHorizontal } from "lucide-react";
-import { apiFetch, PublishingSettings } from "@/lib/api";
-import { Badge, Button, Card, Input, Label, Select, Textarea } from "@/components/ui";
+import { Check, SlidersHorizontal } from "lucide-react";
+import {
+  apiFetch,
+  CustomToneItem,
+  PromptReviewResponse,
+  PublishingSettings,
+} from "@/lib/api";
+import {
+  normalizeToneLabel,
+  PromptToneEditor,
+  validateCustomTonesList,
+} from "@/components/prompt-tone-editor";
+import { useToast } from "@/components/toast-provider";
+import { Badge, Button, Card, Input, Label, Select } from "@/components/ui";
 import { cn } from "@/lib/utils";
+
+const DEFAULT_FALLBACK_TONES: CustomToneItem[] = [
+  { name: "funny", description: "light joke specific to the topic" },
+  { name: "curious", description: "one concrete follow-up question" },
+  { name: "insightful", description: "thoughtful implication from the source material" },
+  { name: "contrarian", description: "respectful tradeoff or alternative explanation" },
+  { name: "discussion", description: "invite others to share a relevant experience or perspective" },
+];
 
 const LANGUAGE_OPTIONS: Array<{
   value: "english" | "hindi" | "hinglish";
@@ -22,6 +41,7 @@ export function AutomationSettingsCard({
   initialSettings?: PublishingSettings | null;
   onUpdated?: (updated: PublishingSettings) => void;
 }) {
+  const toast = useToast();
   const [settings, setSettings] = useState<PublishingSettings | null>(
     initialSettings ?? null,
   );
@@ -54,6 +74,12 @@ export function AutomationSettingsCard({
       initialSettings?.default_generation_prompt ??
       "",
   );
+  const [customTones, setCustomTones] = useState<CustomToneItem[] | null>(
+    initialSettings?.custom_tones
+      ? initialSettings.custom_tones.map((t) => ({ ...t }))
+      : null,
+  );
+  const [promptReview, setPromptReview] = useState<PromptReviewResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -71,6 +97,10 @@ export function AutomationSettingsCard({
     setPromptText(
       res.custom_generation_prompt ?? res.default_generation_prompt ?? "",
     );
+    setCustomTones(
+      res.custom_tones ? res.custom_tones.map((t) => ({ ...t })) : null,
+    );
+    setPromptReview(null);
   }
 
   useEffect(() => {
@@ -98,29 +128,68 @@ export function AutomationSettingsCard({
       setSavedMsg(null);
       return;
     }
-    setBusy(true);
-    setError(null);
-    setSavedMsg(null);
+    const tonesError = validateCustomTonesList(customTones);
+    if (tonesError) {
+      setError(tonesError);
+      setSavedMsg(null);
+      return;
+    }
     const trimmedPrompt = promptText.trim();
     const defaultPrompt = (settings?.default_generation_prompt ?? "").trim();
     const customPromptPayload =
       !trimmedPrompt || trimmedPrompt === defaultPrompt ? null : trimmedPrompt;
+    const customTonesPayload = customTones
+      ? customTones.map((t) => ({
+          name: normalizeToneLabel(t.name),
+          description: t.description.trim(),
+        }))
+      : null;
+
+    if (customPromptPayload && promptText.length > 20000) {
+      try {
+        const rev = await apiFetch<PromptReviewResponse>("/api/channels/review-prompt", {
+          method: "POST",
+          body: JSON.stringify({
+            custom_generation_prompt: promptText,
+            custom_tones: customTonesPayload,
+          }),
+        });
+        setPromptReview(rev);
+        setError(rev.summary);
+      } catch {
+        setError("Prompt exceeds the 20,000-character limit.");
+      }
+      setSavedMsg(null);
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setSavedMsg(null);
 
     try {
-      const updated = await apiFetch<PublishingSettings>("/api/settings", {
-        method: "PATCH",
-        body: JSON.stringify({
-          reply_polling_enabled: pollingEnabled,
-          reply_check_interval_seconds: Number(pollSeconds),
-          publish_delay_seconds: Number(delaySeconds),
-          auto_reply_enabled: autoComment,
-          auto_like_enabled: autoLike,
-          shorts_comments_enabled: shortsCommentsEnabled,
-          comment_language: commentLanguage,
-          suggested_comment_count: Number(suggestedCount),
-          custom_generation_prompt: customPromptPayload,
+      const updated = await toast.track(
+        apiFetch<PublishingSettings>("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            reply_polling_enabled: pollingEnabled,
+            reply_check_interval_seconds: Number(pollSeconds),
+            publish_delay_seconds: Number(delaySeconds),
+            auto_reply_enabled: autoComment,
+            auto_like_enabled: autoLike,
+            shorts_comments_enabled: shortsCommentsEnabled,
+            comment_language: commentLanguage,
+            suggested_comment_count: Number(suggestedCount),
+            custom_generation_prompt: customPromptPayload,
+            custom_tones: customTonesPayload,
+          }),
         }),
-      });
+        {
+          pending: "Saving control panel settings...",
+          success: "Draft and publishing settings saved.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to save settings"),
+        },
+      );
       syncFromResponse(updated);
       setSavedMsg("Draft and publishing settings saved.");
       onUpdated?.(updated);
@@ -128,6 +197,17 @@ export function AutomationSettingsCard({
       setError(
         err instanceof Error ? err.message : "Failed to save settings",
       );
+      if (customPromptPayload) {
+        apiFetch<PromptReviewResponse>("/api/channels/review-prompt", {
+          method: "POST",
+          body: JSON.stringify({
+            custom_generation_prompt: promptText,
+            custom_tones: customTonesPayload,
+          }),
+        })
+          .then((rev) => setPromptReview(rev))
+          .catch(() => {});
+      }
     } finally {
       setBusy(false);
     }
@@ -137,12 +217,6 @@ export function AutomationSettingsCard({
     if (!settings) return;
     syncFromResponse(settings);
     setError(null);
-    setSavedMsg(null);
-  }
-
-  function handleResetPrompt() {
-    if (!settings?.default_generation_prompt) return;
-    setPromptText(settings.default_generation_prompt);
     setSavedMsg(null);
   }
 
@@ -366,35 +440,38 @@ export function AutomationSettingsCard({
         </label>
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label htmlFor="comment-generation-prompt">
-            Comment generation prompt{" "}
-            {isCustomPromptActive ? "(custom)" : "(default)"}
-          </Label>
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            disabled={!isCustomPromptActive || busy}
-            onClick={handleResetPrompt}
-          >
-            <RotateCcw className="h-3 w-3" />
-            Reset to Default
-          </Button>
-        </div>
-        <Textarea
-          id="comment-generation-prompt"
-          rows={5}
-          value={promptText}
-          onChange={(e) => setPromptText(e.target.value)}
-          className="font-mono text-xs"
-          placeholder="System prompt for comment generation..."
-        />
-        <p className="text-xs text-muted">
-          Keep JSON output structure with &apos;context&apos; and &apos;comments&apos;. Selected language is appended automatically.
+      <PromptToneEditor
+        mode="global"
+        promptText={promptText}
+        inheritPrompt={!isCustomPromptActive}
+        globalOrDefaultPrompt={settings?.default_generation_prompt ?? ""}
+        customTones={customTones}
+        inheritedTones={settings?.default_tones ?? DEFAULT_FALLBACK_TONES}
+        disabled={busy}
+        review={promptReview}
+        onPromptChange={(nextText) => {
+          setPromptText(nextText);
+          setSavedMsg(null);
+          setError(null);
+        }}
+        onCustomTonesChange={(nextTones) => {
+          setCustomTones(nextTones);
+          setSavedMsg(null);
+          setError(null);
+        }}
+        onReviewChange={setPromptReview}
+      />
+
+      {error && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {error}
         </p>
-      </div>
+      )}
+      {savedMsg && (
+        <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">
+          {savedMsg}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
         <Button
@@ -405,8 +482,8 @@ export function AutomationSettingsCard({
         >
           Discard
         </Button>
-        <Button disabled={busy} onClick={handleSave}>
-          <Check className="h-3.5 w-3.5" />
+        <Button loading={busy} onClick={handleSave}>
+          {!busy && <Check className="h-3.5 w-3.5" />}
           {busy ? "Saving..." : "Save Control Panel Settings"}
         </Button>
       </div>

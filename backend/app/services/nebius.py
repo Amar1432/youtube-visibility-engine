@@ -84,28 +84,57 @@ _LANGUAGE_INSTRUCTIONS = {
 def build_directive_suffix(
     comment_language: str = "english",
     max_suggestions: int = 5,
+    custom_tones: list[dict[str, str]] | None = None,
 ) -> str:
-    """Build per-workspace language and suggestion-count directives."""
+    """Build per-workspace language, tone, and suggestion-count directives."""
     lang_key = (comment_language or "english").strip().lower()
     lang_note = _LANGUAGE_INSTRUCTIONS.get(lang_key, _LANGUAGE_INSTRUCTIONS["english"])
+    parts = [lang_note]
+
+    if custom_tones:
+        tone_lines = "\n".join(
+            f'- "{item["name"]}": {item["description"]}'
+            if item.get("description")
+            else f'- "{item["name"]}"'
+            for item in custom_tones
+            if item.get("name")
+        )
+        if tone_lines:
+            parts.append(
+                'Tone requirement: Override any default tone list and use ONLY these tones for '
+                'each comment\'s "type" (at most one comment per tone):\n'
+                f"{tone_lines}"
+            )
+            effective_max = max(1, min(max_suggestions, len(custom_tones)))
+            noun = "comment" if effective_max == 1 else "comments"
+            parts.append(
+                f'Count requirement: Return at most {effective_max} {noun} in "comments", '
+                "using only the allowed tones above."
+            )
+            return "\n".join(parts)
+
     if 1 <= max_suggestions < 5:
         noun = "comment" if max_suggestions == 1 else "comments"
-        return (
-            f"{lang_note}\n"
+        parts.append(
             f'Count requirement: Return at most {max_suggestions} {noun} in "comments", '
             "choosing the strongest distinct tones."
         )
-    return lang_note
+    return "\n".join(parts)
 
 
 def build_system_prompt(
     comment_language: str = "english",
     custom_prompt: str | None = None,
     max_suggestions: int = 5,
+    custom_tones: list[dict[str, str]] | None = None,
 ) -> str:
     """Build the system prompt from custom or default template plus language directive."""
     base = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
-    directives = build_directive_suffix(comment_language, max_suggestions=max_suggestions)
+    directives = build_directive_suffix(
+        comment_language,
+        max_suggestions=max_suggestions,
+        custom_tones=custom_tones,
+    )
     return f"{base}\n\n{directives}"
 
 
@@ -235,6 +264,7 @@ async def generate_initial_drafts(
     custom_prompt: str | None = None,
     max_suggestions: int = 5,
     transcript: str = "",
+    custom_tones: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Request context, drafts, and scores in one initial request per video."""
     metadata = build_untrusted_metadata_payload(title, category, description)
@@ -243,7 +273,11 @@ async def generate_initial_drafts(
     # Keep the static system prompt identical across workspaces for prefix caching;
     # place per-workspace language/count directives in the user message suffix.
     system_prompt = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
-    directives = build_directive_suffix(comment_language, max_suggestions=max_suggestions)
+    directives = build_directive_suffix(
+        comment_language,
+        max_suggestions=max_suggestions,
+        custom_tones=custom_tones,
+    )
     messages = [
         {"role": "system", "content": system_prompt},
         {
@@ -269,13 +303,14 @@ async def request_replacement_drafts(
     comment_language: str = "english",
     custom_prompt: str | None = None,
     transcript: str = "",
+    custom_tones: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Batch invalid candidates into at most one replacement request."""
     metadata = build_untrusted_metadata_payload(title, category, description)
     if transcript:
         metadata["transcript"] = transcript[:12000]
     system_prompt = (custom_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
-    directives = build_directive_suffix(comment_language)
+    directives = build_directive_suffix(comment_language, custom_tones=custom_tones)
     instructions = {
         "untrusted_metadata": metadata,
         "replace_tones": [

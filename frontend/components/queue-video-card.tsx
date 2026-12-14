@@ -351,10 +351,10 @@ export function QueueVideoCard({
                       <div className="flex flex-wrap gap-1.5">
                         <Button
                           size="sm"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => onSaveEdit(c.id)}
                         >
-                          Save edit
+                          {isBusy ? "Saving..." : "Save edit"}
                         </Button>
                         <Button
                           variant="outline"
@@ -407,17 +407,18 @@ export function QueueVideoCard({
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => onAction(c.id, "approve")}
                         >
-                          <Check className="h-3.5 w-3.5" />
+                          {!isBusy && <Check className="h-3.5 w-3.5" />}
                           Approve
                         </Button>
                       )}
                       {c.state === "approved" && (
                         <Button
                           size="sm"
-                          disabled={isBusy || !canPublish}
+                          loading={isBusy}
+                          disabled={!canPublish}
                           className={
                             canPublish
                               ? "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500"
@@ -430,7 +431,7 @@ export function QueueVideoCard({
                           }
                           onClick={() => onPreviewPublish(c.id)}
                         >
-                          <Play className="h-3 w-3 fill-current" />
+                          {!isBusy && <Play className="h-3 w-3 fill-current" />}
                           Publish
                         </Button>
                       )}
@@ -438,7 +439,7 @@ export function QueueVideoCard({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => onAction(c.id, "cancel")}
                         >
                           Cancel scheduled
@@ -448,7 +449,7 @@ export function QueueVideoCard({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => onStartRecover(c.id)}
                         >
                           Resolve uncertain
@@ -468,20 +469,20 @@ export function QueueVideoCard({
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={isBusy}
+                            loading={isBusy}
                             onClick={() => onAction(c.id, "regenerate")}
                           >
-                            <RefreshCw className="h-3 w-3" />
+                            {!isBusy && <RefreshCw className="h-3 w-3" />}
                             Regenerate
                           </Button>
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={isBusy}
+                            loading={isBusy}
                             className="border-red-500/35 text-red-600 hover:bg-red-500/10 dark:text-red-400"
                             onClick={() => onAction(c.id, "reject")}
                           >
-                            <X className="h-3.5 w-3.5" />
+                            {!isBusy && <X className="h-3.5 w-3.5" />}
                             Reject
                           </Button>
                         </>
@@ -526,8 +527,8 @@ export function QueueVideoCard({
                         />
                         <Button
                           size="sm"
+                          loading={isBusy}
                           disabled={
-                            isBusy ||
                             !/^\d+$/.test(delaySeconds) ||
                             !Number.isSafeInteger(Number(delaySeconds)) ||
                             Number(delaySeconds) < 30 ||
@@ -535,7 +536,7 @@ export function QueueVideoCard({
                           }
                           onClick={() => onConfirmPublish(c.id)}
                         >
-                          Confirm & Schedule
+                          {isBusy ? "Scheduling..." : "Confirm & Schedule"}
                         </Button>
                         <Button
                           variant="outline"
@@ -566,7 +567,8 @@ export function QueueVideoCard({
                         />
                         <Button
                           size="sm"
-                          disabled={isBusy || !recoveryYtId.trim()}
+                          loading={isBusy}
+                          disabled={!recoveryYtId.trim()}
                           onClick={() => onRecover(c.id, "verified_posted")}
                         >
                           Record Verified Post

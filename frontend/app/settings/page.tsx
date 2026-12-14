@@ -18,6 +18,7 @@ import { AccountEmailForm } from "@/components/account-email-form";
 import { AutomationSettingsCard } from "@/components/automation-settings-card";
 import { CloseAccountCard } from "@/components/close-account-card";
 import { TelegramSettingsCard } from "@/components/telegram-settings-card";
+import { useToast } from "@/components/toast-provider";
 import { apiFetch, PublishingSettings, TelegramSettings, User } from "@/lib/api";
 import { Badge, Button, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
@@ -51,6 +52,7 @@ function telegramBadgeLabel(status: TelegramSettings["status"] | null) {
 }
 
 export default function SettingsPage() {
+  const toast = useToast();
   const [settings, setSettings] = useState<PublishingSettings | null>(null);
   const [profile, setProfile] = useState<User | null>(null);
   const [telegramStatus, setTelegramStatus] = useState<TelegramSettings["status"] | null>(null);
@@ -108,9 +110,16 @@ export default function SettingsPage() {
     setError(null);
     setOAuthResult(null);
     try {
-      const { authorization_url } = await apiFetch<{ authorization_url: string }>(
-        "/api/oauth/youtube/start",
-        { method: "POST" },
+      const { authorization_url } = await toast.track(
+        apiFetch<{ authorization_url: string }>("/api/oauth/youtube/start", {
+          method: "POST",
+        }),
+        {
+          pending: "Starting Google authorization...",
+          success: "Redirecting to Google...",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to start Google connection",
+        },
       );
       window.location.assign(authorization_url);
     } catch (err) {
@@ -121,15 +130,23 @@ export default function SettingsPage() {
 
   async function togglePublishing() {
     if (!settings) return;
+    const nextEnabled = !settings.publishing_enabled;
     setBusy(true);
     setError(null);
     try {
-      const updated = await apiFetch<PublishingSettings>("/api/settings", {
-        method: "PATCH",
-        body: JSON.stringify({
-          publishing_enabled: !settings.publishing_enabled,
+      const updated = await toast.track(
+        apiFetch<PublishingSettings>("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            publishing_enabled: nextEnabled,
+          }),
         }),
-      });
+        {
+          pending: nextEnabled ? "Enabling YouTube publishing..." : "Disabling YouTube publishing...",
+          success: nextEnabled ? "YouTube publishing enabled." : "YouTube publishing disabled.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to update switch"),
+        },
+      );
       setSettings(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update switch");
@@ -141,15 +158,24 @@ export default function SettingsPage() {
   async function toggleAutomation() {
     if (!settings) return;
     const current = settings.automation_enabled ?? true;
+    const nextEnabled = !current;
     setBusy(true);
     setError(null);
     try {
-      const updated = await apiFetch<PublishingSettings>("/api/settings", {
-        method: "PATCH",
-        body: JSON.stringify({
-          automation_enabled: !current,
+      const updated = await toast.track(
+        apiFetch<PublishingSettings>("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            automation_enabled: nextEnabled,
+          }),
         }),
-      });
+        {
+          pending: nextEnabled ? "Resuming automation..." : "Pausing automation...",
+          success: nextEnabled ? "Automation resumed." : "Automation paused.",
+          error: (err) =>
+            err instanceof Error ? err.message : "Failed to update alerts & drafts switch",
+        },
+      );
       setSettings(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update alerts & drafts switch");
@@ -163,7 +189,14 @@ export default function SettingsPage() {
     setError(null);
     try {
       setOAuthResult(null);
-      const result = await apiFetch<{ status: string }>("/api/oauth/youtube", { method: "DELETE" });
+      const result = await toast.track(
+        apiFetch<{ status: string }>("/api/oauth/youtube", { method: "DELETE" }),
+        {
+          pending: "Disconnecting YouTube account...",
+          success: "YouTube publishing account disconnected.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to disconnect"),
+        },
+      );
       await loadSettings();
       if (result.status === "disconnected_revoke_failed") {
         setError("YouTube was disconnected here. To remove access in Google, review your Google Account connections.");
@@ -479,20 +512,20 @@ export default function SettingsPage() {
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={busy}
+                      loading={busy}
                       onClick={handleConnect}
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      {!busy && <RefreshCw className="h-3.5 w-3.5" />}
                       Reconnect YouTube
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={busy}
+                      loading={busy}
                       className="border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300"
                       onClick={handleDisconnect}
                     >
-                      <Unlink className="h-3.5 w-3.5" />
+                      {!busy && <Unlink className="h-3.5 w-3.5" />}
                       Disconnect &amp; Cancel Pending
                     </Button>
                   </div>
@@ -500,10 +533,11 @@ export default function SettingsPage() {
               ) : (
                 <div className="border-t border-border pt-3">
                   <Button
-                    disabled={busy || loading || !profile}
+                    loading={busy}
+                    disabled={loading || !profile}
                     onClick={handleConnect}
                   >
-                    Connect YouTube Account
+                    {busy ? "Connecting..." : "Connect YouTube Account"}
                   </Button>
                 </div>
               )}

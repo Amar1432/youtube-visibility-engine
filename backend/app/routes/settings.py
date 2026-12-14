@@ -11,10 +11,12 @@ from app.auth import WorkspaceRead, WorkspaceWrite
 from app.db import get_db
 from app.jobs import reschedule_reply_checker
 from app.models import Channel, OAuthAccount, Workspace, WorkspaceFollow
-from app.schemas import SettingsResponse, SettingsUpdateRequest
+from app.schemas import CustomToneItem, SettingsResponse, SettingsUpdateRequest
 from app.services.app_settings import get_or_create_app_settings
+from app.services.comment_checks import normalize_custom_tones
 from app.services.limits import get_workspace_limits
 from app.services.nebius import DEFAULT_SYSTEM_PROMPT
+from app.services.prompt_review import review_channel_prompt
 from app.services.publishing import (
     cancel_pending_posts,
     count_daily_capacity_used,
@@ -85,6 +87,11 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
             suggested_comment_count=app_settings.suggested_comment_count,
             custom_generation_prompt=app_settings.custom_generation_prompt,
             default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
+            custom_tones=(
+                [CustomToneItem(**t) for t in app_settings.custom_tones]
+                if app_settings.custom_tones
+                else None
+            ),
         )
 
     used = await count_daily_capacity_used(db, account.posting_channel_id)
@@ -110,6 +117,11 @@ async def _build_settings_response(db: AsyncSession, workspace_id: int | None) -
         suggested_comment_count=app_settings.suggested_comment_count,
         custom_generation_prompt=app_settings.custom_generation_prompt,
         default_generation_prompt=DEFAULT_SYSTEM_PROMPT,
+        custom_tones=(
+            [CustomToneItem(**t) for t in app_settings.custom_tones]
+            if app_settings.custom_tones
+            else None
+        ),
     )
 
 
@@ -172,7 +184,15 @@ async def update_settings_state(
         app_settings.suggested_comment_count = payload.suggested_comment_count
     if "custom_generation_prompt" in payload.model_fields_set:
         cleaned_prompt = (payload.custom_generation_prompt or "").strip()
+        issues = review_channel_prompt(cleaned_prompt)
+        if issues:
+            raise HTTPException(status_code=422, detail=" ".join(issues))
         app_settings.custom_generation_prompt = cleaned_prompt or None
+    if "custom_tones" in payload.model_fields_set:
+        try:
+            app_settings.custom_tones = normalize_custom_tones(payload.custom_tones)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     await db.commit()
     if workspace_id is None and (

@@ -4,6 +4,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.services.comment_checks import (
+    DEFAULT_TONE_DEFINITIONS,
+    is_valid_tone_name,
+    normalize_tone_name,
+)
+
 _EMAIL = re.compile(
     r"[a-z0-9_+%'-]+(?:\.[a-z0-9_+%'-]+)*@"
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
@@ -81,6 +87,68 @@ class SubscriptionResponse(BaseModel):
     last_error: str | None
 
 
+class CustomToneItem(BaseModel):
+    """User-defined comment tone label and optional generation guidance."""
+
+    name: str = Field(min_length=1, max_length=32)
+    description: str = Field(default="", max_length=300)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = normalize_tone_name(value)
+        if not is_valid_tone_name(cleaned):
+            raise ValueError(
+                "Tone name must be 1–32 characters using letters, numbers, "
+                "spaces, hyphens, or underscores."
+            )
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str) -> str:
+        return " ".join(value.split())[:300]
+
+
+class PromptIssueResponse(BaseModel):
+    id: str
+    code: str
+    severity: Literal["error", "warning"]
+    title: str
+    message: str
+    suggestions: list[str]
+    matched_text: str | None = None
+    start: int | None = None
+    end: int | None = None
+    auto_fixable: bool = False
+    fix_label: str | None = None
+
+
+class PromptReviewResponse(BaseModel):
+    can_save: bool
+    summary: str
+    issues: list[str]
+    items: list[PromptIssueResponse]
+
+
+class PromptReviewRequest(BaseModel):
+    custom_generation_prompt: str | None = None
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
+
+
+class PromptAutoFixRequest(BaseModel):
+    custom_generation_prompt: str | None = None
+    issue_id: str | None = Field(default=None, max_length=100)
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
+
+
+class PromptAutoFixResponse(BaseModel):
+    fixed_prompt: str
+    applied_count: int
+    applied_fixes: list[dict[str, str]]
+    review: PromptReviewResponse
+
+
 class ChannelCreate(BaseModel):
     """Payload to start monitoring a public YouTube channel."""
 
@@ -89,6 +157,7 @@ class ChannelCreate(BaseModel):
     category: str = Field(default="", max_length=100)
     monitoring_started_at: datetime | None = None
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
     auto_reply_enabled: bool | None = None
     shorts_comments_enabled: bool | None = None
     automation_enabled: bool | None = None
@@ -100,6 +169,7 @@ class ChannelUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     category: str | None = Field(default=None, max_length=100)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
     auto_reply_enabled: bool | None = None
     shorts_comments_enabled: bool | None = None
     automation_enabled: bool | None = None
@@ -108,6 +178,7 @@ class ChannelUpdate(BaseModel):
 class ChannelPromptTest(BaseModel):
     video_url: str = Field(min_length=1, max_length=2048)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
 
 
 class ChannelResponse(BaseModel):
@@ -121,6 +192,7 @@ class ChannelResponse(BaseModel):
     monitoring_started_at: datetime
     is_active: bool
     custom_generation_prompt: str | None = None
+    custom_tones: list[CustomToneItem] | None = None
     auto_reply_enabled: bool | None = None
     shorts_comments_enabled: bool | None = None
     automation_enabled: bool | None = None
@@ -258,6 +330,10 @@ class SettingsResponse(BaseModel):
     suggested_comment_count: int
     custom_generation_prompt: str | None
     default_generation_prompt: str
+    custom_tones: list[CustomToneItem] | None = None
+    default_tones: list[CustomToneItem] = Field(
+        default_factory=lambda: [CustomToneItem(**item) for item in DEFAULT_TONE_DEFINITIONS]
+    )
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -274,6 +350,7 @@ class SettingsUpdateRequest(BaseModel):
     comment_language: Literal["english", "hindi", "hinglish"] | None = None
     suggested_comment_count: int | None = Field(default=None, ge=1, le=5)
     custom_generation_prompt: str | None = Field(default=None, max_length=20000)
+    custom_tones: list[CustomToneItem] | None = Field(default=None, max_length=10)
 
 
 class PublishPreviewResponse(BaseModel):

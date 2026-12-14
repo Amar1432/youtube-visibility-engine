@@ -21,6 +21,9 @@ from app.services.app_settings import get_or_create_app_settings
 from app.services.comment_checks import (
     VALID_TONES,
     ValidatedDraft,
+    is_valid_tone_name,
+    normalize_tone_name,
+    resolve_tone_validation,
     validate_candidate,
     validate_context,
 )
@@ -202,6 +205,7 @@ def _validate_batch(
     recent_texts: list[str],
     source_metadata_text: str,
     allowed_tones: set[str] | None = None,
+    allow_custom_tones: bool = False,
 ) -> tuple[list[ValidatedDraft], list[tuple[str, list[str]]]]:
     accepted: list[ValidatedDraft] = []
     failed: list[tuple[str, list[str]]] = []
@@ -210,7 +214,7 @@ def _validate_batch(
 
     for item in raw_comments:
         raw_tone = item.get("type") if isinstance(item, dict) else None
-        tone = raw_tone.strip().lower() if isinstance(raw_tone, str) else "unknown"
+        tone = normalize_tone_name(raw_tone) if isinstance(raw_tone, str) else "unknown"
         if allowed_tones is not None and tone not in allowed_tones:
             continue
         if tone in seen_tones:
@@ -220,13 +224,18 @@ def _validate_batch(
             item,
             existing_texts=comparison_texts,
             source_metadata_text=source_metadata_text,
+            allowed_tones=allowed_tones,
+            allow_custom_tones=allow_custom_tones,
         )
         if draft is not None:
             seen_tones.add(draft.tone)
             accepted.append(draft)
             comparison_texts.append(draft.text)
         else:
-            if tone in VALID_TONES:
+            if is_valid_tone_name(tone) and (
+                (allowed_tones is not None and tone in allowed_tones)
+                or (allowed_tones is None and (allow_custom_tones or tone in VALID_TONES))
+            ):
                 seen_tones.add(tone)
             failed.append((tone, reasons))
 
@@ -383,6 +392,9 @@ async def generate_drafts_for_video(
     if workspace_id is not None:
         await session.commit()
 
+    allowed_tones, allow_custom_tones = resolve_tone_validation(
+        eff.custom_tones, eff.custom_generation_prompt
+    )
     error = None
     raw_output = {}
     try:
@@ -390,6 +402,8 @@ async def generate_drafts_for_video(
             "comment_language": app_settings.comment_language,
             "custom_prompt": eff.custom_generation_prompt,
         }
+        if eff.custom_tones:
+            gen_kwargs["custom_tones"] = eff.custom_tones
         if transcript:
             gen_kwargs["transcript"] = transcript
         if target_count < 5:
@@ -460,27 +474,44 @@ async def generate_drafts_for_video(
         raw_comments,
         recent_texts=recent_texts,
         source_metadata_text=source_metadata_text,
+        allowed_tones=allowed_tones,
+        allow_custom_tones=allow_custom_tones,
     )
 
     # Batch invalid candidates into at most one replacement request only when fewer than
-    # min(3, target_count) valid drafts passed, avoiding a second round-trip for minor gaps.
-    valid_failed = [(t, r) for t, r in failed if t in VALID_TONES]
-    min_acceptable = min(3, target_count)
+    # min(3, effective_target) valid drafts passed, avoiding a second round-trip for minor gaps.
+    valid_failed = [
+        (t, r)
+        for t, r in failed
+        if is_valid_tone_name(t)
+        and (
+            (allowed_tones is not None and t in allowed_tones)
+            or (allowed_tones is None and (allow_custom_tones or t in VALID_TONES))
+        )
+    ]
+    effective_target = (
+        min(target_count, len(allowed_tones)) if allowed_tones is not None else target_count
+    )
+    min_acceptable = min(3, effective_target)
     if len(accepted) < min_acceptable and valid_failed and not work.replacement_used:
         work.replacement_used = True
         await session.commit()
 
         try:
-            transcript_kwargs = {"transcript": transcript} if transcript else {}
+            repl_kwargs: dict[str, Any] = {}
+            if transcript:
+                repl_kwargs["transcript"] = transcript
+            if eff.custom_tones:
+                repl_kwargs["custom_tones"] = eff.custom_tones
             repl_output = await request_replacement_drafts(
                 title=title,
                 category=category,
                 description=description,
-                failed_tones=valid_failed[: target_count - len(accepted)],
+                failed_tones=valid_failed[: max(1, effective_target - len(accepted))],
                 accepted_texts=[d.text for d in accepted],
                 comment_language=app_settings.comment_language,
                 custom_prompt=eff.custom_generation_prompt,
-                **transcript_kwargs,
+                **repl_kwargs,
             )
             repl_comments = repl_output.get("comments")
             if isinstance(repl_comments, list):
@@ -491,6 +522,7 @@ async def generate_drafts_for_video(
                     recent_texts=recent_texts + [d.text for d in accepted],
                     source_metadata_text=source_metadata_text,
                     allowed_tones=requested_tones,
+                    allow_custom_tones=allow_custom_tones,
                 )
                 accepted.extend(repl_accepted)
         except NebiusError:

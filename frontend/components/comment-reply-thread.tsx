@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ExternalLink, MessageSquareReply, Send } from "lucide-react";
 import { apiFetch, CommentReplyItem } from "@/lib/api";
 import { Badge, Button, Textarea } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { cn, formatKolkataDateTime } from "@/lib/utils";
 
 interface CommentReplyThreadProps {
@@ -37,6 +38,7 @@ export function CommentReplyThread({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const toast = useToast();
 
   const canThreadReceiveReplies = commentState === "posted" && Boolean(youtubeCommentId);
   const hasReplies = replies.length > 0;
@@ -75,11 +77,15 @@ export function CommentReplyThread({
     setSubmitting(true);
     setError(null);
     try {
-      const created = await apiFetch<CommentReplyItem>(
-        `/api/comments/${commentId}/replies`,
-        {
+      const created = await toast.track(
+        apiFetch<CommentReplyItem>(`/api/comments/${commentId}/replies`, {
           method: "POST",
           body: JSON.stringify({ text: clean }),
+        }),
+        {
+          pending: "Publishing reply...",
+          success: "Reply posted to YouTube.",
+          error: (err) => (err instanceof Error ? err.message : "Failed to publish reply"),
         },
       );
       setReplyText("");
@@ -250,10 +256,11 @@ export function CommentReplyThread({
               <Button
                 type="button"
                 size="sm"
-                disabled={submitting || !canReply || !replyText.trim()}
+                loading={submitting}
+                disabled={!canReply || !replyText.trim()}
                 onClick={() => void handleSubmit()}
               >
-                <Send className="h-3.5 w-3.5" />
+                {!submitting && <Send className="h-3.5 w-3.5" />}
                 {submitting ? "Sending..." : "Send reply"}
               </Button>
             </div>

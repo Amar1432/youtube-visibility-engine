@@ -1,9 +1,134 @@
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any
 
 VALID_TONES: tuple[str, ...] = ("funny", "curious", "insightful", "contrarian", "discussion")
+DEFAULT_TONE_DEFINITIONS: tuple[dict[str, str], ...] = (
+    {"name": "funny", "description": "light joke specific to the topic"},
+    {"name": "curious", "description": "one concrete follow-up question"},
+    {"name": "insightful", "description": "thoughtful implication from the source material"},
+    {"name": "contrarian", "description": "respectful tradeoff or alternative explanation"},
+    {
+        "name": "discussion",
+        "description": "invite others to share a relevant experience or perspective",
+    },
+)
+
+_TONE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9 _-]{0,31}")
+_SCHEMA_FIELD_NAMES = frozenset(
+    {
+        "context",
+        "topic",
+        "content_style",
+        "key_points",
+        "comments",
+        "type",
+        "text",
+        "relevance",
+        "originality",
+        "engagement",
+        "naturalness",
+    }
+)
+_TYPE_ONE_OF_RE = re.compile(
+    r'["\']?type["\']?\s*:\s*(?:one\s+of\s+)?([^\n.]+)',
+    re.I,
+)
+_QUOTED_TOKEN_RE = re.compile(r'["\']([a-zA-Z0-9][a-zA-Z0-9 _-]{0,31})["\']')
+_BULLET_TONE_RE = re.compile(
+    r'^\s*[-*•]\s*["\']([a-zA-Z0-9][a-zA-Z0-9 _-]{0,31})["\']\s*:',
+    re.M,
+)
+
+
+def normalize_tone_name(raw: str) -> str:
+    """Normalize a tone label for storage and matching."""
+    return re.sub(r"\s+", " ", raw.strip()).lower()
+
+
+def is_valid_tone_name(tone: str) -> bool:
+    """Return True when normalized tone fits Comment.tone (1-32 safe chars)."""
+    return bool(_TONE_NAME_RE.fullmatch(tone))
+
+
+def normalize_custom_tones(raw_tones: Sequence[Any] | None) -> list[dict[str, str]] | None:
+    """Validate and normalize custom tone definitions; None/empty resets to inheritance."""
+    if not raw_tones:
+        return None
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_tones:
+        if isinstance(item, dict):
+            raw_name = item.get("name", "")
+            raw_desc = item.get("description", "")
+        else:
+            raw_name = getattr(item, "name", "")
+            raw_desc = getattr(item, "description", "")
+        name = normalize_tone_name(str(raw_name))
+        if not is_valid_tone_name(name):
+            raise ValueError(
+                f"Invalid tone name '{raw_name}'. Use 1–32 letters, numbers, "
+                "spaces, hyphens, or underscores."
+            )
+        if name in seen:
+            raise ValueError(f"Duplicate tone name '{name}'. Each tone must be unique.")
+        seen.add(name)
+        desc = " ".join(str(raw_desc or "").split())[:300]
+        normalized.append({"name": name, "description": desc})
+    if len(normalized) > 10:
+        raise ValueError("You can configure up to 10 custom tones.")
+    return normalized
+
+
+def extract_prompt_tones(prompt: str | None) -> list[str]:
+    """Extract explicitly declared tone names from a custom generation prompt."""
+    text = (prompt or "").strip()
+    if not text:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(candidate: str) -> None:
+        tone = normalize_tone_name(candidate)
+        if tone in _SCHEMA_FIELD_NAMES or not is_valid_tone_name(tone) or tone in seen:
+            return
+        seen.add(tone)
+        found.append(tone)
+
+    for match in _TYPE_ONE_OF_RE.finditer(text):
+        for token in _QUOTED_TOKEN_RE.findall(match.group(1)):
+            _add(token)
+
+    for match in _BULLET_TONE_RE.finditer(text):
+        _add(match.group(1))
+
+    return found
+
+
+def resolve_tone_validation(
+    custom_tones: Sequence[dict[str, str]] | None,
+    custom_prompt: str | None = None,
+) -> tuple[set[str] | None, bool]:
+    """Resolve (allowed_tones, allow_custom_tones) for draft validation."""
+    if custom_tones:
+        names = {
+            normalize_tone_name(t["name"])
+            for t in custom_tones
+            if isinstance(t, dict) and t.get("name")
+        }
+        names = {n for n in names if is_valid_tone_name(n)}
+        if names:
+            return names, False
+
+    if custom_prompt and custom_prompt.strip():
+        prompt_tones = extract_prompt_tones(custom_prompt)
+        if prompt_tones:
+            return set(prompt_tones), False
+        return None, True
+
+    return set(VALID_TONES), False
 
 _URL_RE = re.compile(r"(https?://|www\.|\b[a-z0-9-]+\.(?:com|org|net|io|co|ai|tv|me|ly)\b)", re.I)
 _HASHTAG_RE = re.compile(r"#\w+")
@@ -212,6 +337,8 @@ def validate_candidate(
     raw_item: Any,
     existing_texts: list[str],
     source_metadata_text: str = "",
+    allowed_tones: Collection[str] | None = None,
+    allow_custom_tones: bool = False,
 ) -> tuple[ValidatedDraft | None, list[str]]:
     """Validate schema, tone, scores, and draft text for one candidate comment."""
     if not isinstance(raw_item, dict):
@@ -220,8 +347,14 @@ def validate_candidate(
     raw_tone = raw_item.get("type")
     if not isinstance(raw_tone, str):
         return None, ["missing tone"]
-    tone = raw_tone.strip().lower()
-    if tone not in VALID_TONES:
+    tone = normalize_tone_name(raw_tone)
+    if not is_valid_tone_name(tone):
+        return None, [f"invalid tone '{tone}'"]
+    if allowed_tones is not None:
+        normalized_allowed = {normalize_tone_name(t) for t in allowed_tones}
+        if tone not in normalized_allowed:
+            return None, [f"invalid tone '{tone}'"]
+    elif not allow_custom_tones and tone not in VALID_TONES:
         return None, [f"invalid tone '{tone}'"]
 
     raw_text = raw_item.get("text")

@@ -4,10 +4,12 @@ import { ArrowRight, Check, CheckCircle2, Play, Radio, Send } from "lucide-react
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, buttonVariants, Card, Input } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { apiFetch, type Channel, type PublishingSettings, type TelegramSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export default function OnboardingPage() {
+  const toast = useToast();
   const [channels, setChannels] = useState<Channel[]>();
   const [settings, setSettings] = useState<PublishingSettings>();
   const [telegram, setTelegram] = useState<TelegramSettings | null>(null);
@@ -42,10 +44,18 @@ export default function OnboardingPage() {
     setSaving(true);
     setFollowError("");
     try {
-      const created = await apiFetch<Channel>("/api/channels", {
-        method: "POST",
-        body: JSON.stringify({ youtube_channel_id: channelId.trim() }),
-      });
+      const created = await toast.track(
+        apiFetch<Channel>("/api/channels", {
+          method: "POST",
+          body: JSON.stringify({ youtube_channel_id: channelId.trim() }),
+        }),
+        {
+          pending: "Following channel...",
+          success: (ch) => `Following ${ch.display_name}.`,
+          error: (err) =>
+            err instanceof Error ? err.message : "Could not follow this channel.",
+        },
+      );
       setChannels((current) => [created, ...(current ?? [])]);
       setChannelId("");
     } catch (err) {
@@ -199,7 +209,8 @@ export default function OnboardingPage() {
                           />
                           <Button
                             type="submit"
-                            disabled={saving || !channelId.trim()}
+                            loading={saving}
+                            disabled={!channelId.trim()}
                             className="shrink-0"
                           >
                             {saving ? "Following…" : "Follow channel"}

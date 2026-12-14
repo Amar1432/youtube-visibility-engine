@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { Button, Card } from "@/components/ui";
+import { useToast } from "@/components/toast-provider";
 import { apiFetch } from "@/lib/api";
 
 export function GoogleSignInCard() {
+  const toast = useToast();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
@@ -14,7 +16,15 @@ export function GoogleSignInCard() {
     setBusy(true);
     setError("");
     try {
-      const response = await apiFetch<{ authorization_url: string }>("/api/auth/google/link", { method: "POST" });
+      const response = await toast.track(
+        apiFetch<{ authorization_url: string }>("/api/auth/google/link", { method: "POST" }),
+        {
+          pending: "Starting Google sign-in link...",
+          success: "Redirecting to Google...",
+          error: (err) =>
+            err instanceof Error ? err.message : "Unable to connect Google sign-in.",
+        },
+      );
       window.location.assign(response.authorization_url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to connect Google sign-in.");
@@ -31,7 +41,7 @@ export function GoogleSignInCard() {
             Link a Google account to sign in. Does not connect YouTube publishing.
           </p>
         </div>
-        <Button type="button" className="shrink-0" disabled={busy} onClick={link}>
+        <Button type="button" className="shrink-0" loading={busy} onClick={link}>
           {busy ? "Connecting…" : "Link Google sign-in"}
         </Button>
       </div>

@@ -5,7 +5,9 @@ The [SaaS scope](SAAS_PRD.md) is approved (including S7 single-superadmin govern
 ## Private MVP deployment progress
 
 - Channel prompt review: basic server-side checks reject a few common conflicting output formats and unsafe instructions, with review feedback in channel editing.
+- Channel prompt editor prefills the inherited global prompt while retaining inheritance until edited; frontend lint and static export passed.
 - Channel prompt preview: test a public video from the followed channel against the edited prompt and view the prompt and resulting comments as Markdown. The test uses generation limits and saves no drafts. All 145 backend tests passed on isolated PostgreSQL with registration disabled; Ruff, frontend lint and static export passed. Live provider verification remains open.
+- Custom tones, prompt review/auto-fix, and UI network feedback: channels and global settings support saving custom tones (`custom_tones` JSONB) used across generation, preview, validation, and regeneration; prompt review explains save errors and offers suggestions with targeted single-issue auto-fix; network actions show inline button loaders and completion/failure toasts. All 153 backend tests (`REGISTRATION_ENABLED=false`), Ruff, frontend lint, and static export passed.
 - Current milestone: M6 — Deployment and acceptance.
 - Current task: M6.4 / M6.5 — Complete live lease-renewal, pending-work restart, and SaaS S6.3 live acceptance on the Oracle 1 GB VM (`youtube-admin`).
 - Blockers: S6.3 live multi-user acceptance requires configuring `SMTP_*` and `SUPPORT_CONTACT`, resolving the two historical `posted` rows on legacy `video_id = 4` before `migrate_legacy_workspace`, and supplying a second consenting test account/bot and controlled test video.
